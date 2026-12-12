@@ -2,10 +2,8 @@
 export type Shape = [number, number][];
 export type BoardMask = bigint;
 
-const N = 8;
-
-export function cellBit(r: number, c: number): bigint {
-  return 1n << BigInt(r * N + c);
+export function cellBit(r: number, c: number, n = 8): bigint {
+  return 1n << BigInt(r * n + c);
 }
 
 export function normalize(cells: Shape): Shape {

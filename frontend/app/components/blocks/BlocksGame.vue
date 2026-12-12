@@ -1,139 +1,270 @@
 <script setup lang="ts">
+import type { GameId } from "~/utils/games";
 import type { Move } from "~/utils/solver";
 
-import { cellBit } from "~/utils/shapes";
-import { BOARD_SIZE, planOrder, resolveClears } from "~/utils/solver";
-
-const { videoEl, canvasEl, ready: cameraReady, error: cameraError, start: startCamera, captureFrames } = useCamera();
-const { warmup, scanVoted, error: visionError } = useVision();
+import { BOARD_SIZES, DEFAULT_BOARD_SIZE, GAMES, PIECE_COUNTS, SHAPES_BY_GAME } from "~/utils/games";
+import { clearMask, planOrder, resolveClears } from "~/utils/solver";
 
 const { appVersion } = useRuntimeConfig().public;
-const SHAPE_MS = 250;
+const STEP_MS = 300;
+const PIECE_COLORS = ["#3b82f6", "#f59e0b", "#10b981", "#ec4899"];
 
-// The virtual board starts empty and only evolves from the moves we play on it.
-const board = ref(0n);
-const placed = ref<Map<number, number>>(new Map()); // cell index -> tray position, left to right (just-played highlight)
-const statusLine = ref("Point the camera at the tray, then tap Refresh");
-const pieceColors = ref<string[]>([]); // tray position -> original block colour
+const game = ref<GameId>("triumph");
+const size = ref<number>(DEFAULT_BOARD_SIZE);
+const pieceCount = ref<number>(3);
+const menuOpen = ref(false);
+const editing = ref(false);
 const busy = ref(false);
+const statusLine = ref("Select the shapes you were dealt");
+
+const board = ref(0n);
+const placing = ref<Map<number, number>>(new Map()); // cell index -> slot, piece animating in
+const clearing = ref(0n);
+const lastSlot = ref<Map<number, number>>(new Map()); // cell index -> slot, colours of filled cells
+const selected = ref<string[]>([]);
+
+const shapes = computed(() => SHAPES_BY_GAME[game.value]);
+const shapeById = computed(() => new Map(shapes.value.map(s => [s.id, s])));
+const full = computed(() => selected.value.length >= pieceCount.value);
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+const counts = (id: string) => selected.value.filter(s => s === id).length;
 
-async function animate(moves: Move[]) {
-  const step = SHAPE_MS;
-  placed.value = new Map();
-  for (const move of moves) {
-    board.value |= move.mask;
-    const next = new Map(placed.value);
-    for (let bit = 0; bit < BOARD_SIZE * BOARD_SIZE; bit++) {
-      if ((move.mask >> BigInt(bit)) & 1n)
-        next.set(bit, move.piece);
-    }
-    placed.value = next;
-    await sleep(step / 2);
-    board.value = resolveClears(board.value);
-    await sleep(step / 2);
-  }
+function add(id: string) {
+  if (busy.value || editing.value)
+    return;
+  if (!full.value)
+    selected.value = [...selected.value, id];
+  else if (counts(id))
+    remove(id);
 }
 
-async function refresh() {
+function remove(id: string) {
   if (busy.value)
     return;
-  const frames = cameraReady.value ? await captureFrames(5) : [];
-  if (!frames.length) {
-    statusLine.value = "Camera not ready";
-    return;
-  }
-  busy.value = true;
-  statusLine.value = "Scanning…";
-  try {
-    const result = await scanVoted(frames);
-    const shapes = result.pieceShapes;
-    pieceColors.value = result.pieceColors;
-    if (!shapes.length) {
-      statusLine.value = "No shapes found";
-      return;
-    }
-    const plan = planOrder(board.value, shapes);
-    if (!plan) {
-      statusLine.value = "No fitting placement";
-      return;
-    }
-    statusLine.value = `Played ${plan.length} piece${plan.length > 1 ? "s" : ""} — sync your board, then Refresh`;
-    await animate(plan);
-  }
-  finally { busy.value = false; }
+  const i = selected.value.lastIndexOf(id);
+  if (i >= 0)
+    selected.value = selected.value.filter((_, j) => j !== i);
 }
+
+function bitsOf(mask: bigint) {
+  const out: number[] = [];
+  for (let bit = 0; bit < size.value * size.value; bit++) {
+    if ((mask >> BigInt(bit)) & 1n)
+      out.push(bit);
+  }
+  return out;
+}
+
+async function animate(moves: Move[]) {
+  for (const move of moves) {
+    board.value |= move.mask;
+    const cells = new Map(bitsOf(move.mask).map(bit => [bit, move.piece]));
+    placing.value = cells;
+    lastSlot.value = new Map([...lastSlot.value, ...cells]);
+    await sleep(STEP_MS);
+    placing.value = new Map();
+    const clear = clearMask(board.value, size.value);
+    if (clear) {
+      clearing.value = clear;
+      await sleep(STEP_MS);
+      board.value = resolveClears(board.value, size.value);
+      clearing.value = 0n;
+    }
+  }
+}
+
+async function play() {
+  busy.value = true;
+  const picked = selected.value.map(id => shapeById.value.get(id)!.cells);
+  statusLine.value = "Placing…";
+  await sleep(STEP_MS);
+  const plan = planOrder(board.value, picked, size.value);
+  if (plan) {
+    await animate(plan);
+    statusLine.value = "Select the next shapes";
+  }
+  else {
+    statusLine.value = "No fitting placement — edit the board or reset";
+  }
+  selected.value = [];
+  busy.value = false;
+}
+
+watch(selected, (value) => {
+  if (value.length >= pieceCount.value && !busy.value)
+    void play();
+});
+
+watch([size, game], () => resetBoard());
+
+watch(pieceCount, (n) => {
+  if (selected.value.length > n)
+    selected.value = selected.value.slice(0, n);
+  else if (selected.value.length === n && !busy.value)
+    void play();
+});
 
 function resetBoard() {
   board.value = 0n;
-  placed.value = new Map();
+  placing.value = new Map();
+  lastSlot.value = new Map();
+  clearing.value = 0n;
+  selected.value = [];
+  editing.value = false;
   statusLine.value = "Board cleared";
 }
 
-function cellState(r: number, c: number) {
-  const bit = r * BOARD_SIZE + c;
-  const filled = (board.value & cellBit(r, c)) !== 0n;
-  const move = placed.value.get(bit);
-  return { filled, move };
+function startEdit() {
+  menuOpen.value = false;
+  if (busy.value)
+    return;
+  selected.value = [];
+  editing.value = true;
+  statusLine.value = "Tap cells to fill or empty them";
 }
 
-onMounted(() => {
-  void warmup();
-  void startCamera();
-});
+function cellTap(bit: number) {
+  if (editing.value)
+    board.value ^= 1n << BigInt(bit);
+}
+
+function doneEditing() {
+  editing.value = false;
+  statusLine.value = "Select the shapes you were dealt";
+}
+
+const isOn = (bit: number) => ((board.value >> BigInt(bit)) & 1n) === 1n;
+const isClearing = (bit: number) => ((clearing.value >> BigInt(bit)) & 1n) === 1n;
+
+function cellStyle(bit: number) {
+  const slot = placing.value.get(bit) ?? lastSlot.value.get(bit);
+  return isOn(bit) && slot !== undefined ? { backgroundColor: PIECE_COLORS[slot % PIECE_COLORS.length] } : undefined;
+}
 </script>
 
 <template>
-  <div class="min-h-dvh bg-base-300 text-base-content">
-    <header class="flex items-center justify-between px-3 py-2">
-      <h1 class="text-lg font-black">
-        blocks <span class="text-xs font-normal opacity-60">v{{ appVersion }}</span>
-      </h1>
-      <span class="text-xs opacity-60">{{ statusLine }}</span>
-    </header>
-
-    <div class="mx-auto grid aspect-square w-[min(92vw,60dvh)] grid-cols-8 gap-0.5 rounded bg-base-100 p-1">
-      <template v-for="r in BOARD_SIZE" :key="r">
-        <div
-          v-for="c in BOARD_SIZE"
-          :key="c"
-          class="flex items-center justify-center rounded-sm text-xs font-black text-white transition-colors"
-          :class="cellState(r - 1, c - 1).filled ? 'bg-primary' : 'bg-base-300'"
-          :style="cellState(r - 1, c - 1).move !== undefined && cellState(r - 1, c - 1).filled
-            ? { backgroundColor: pieceColors[cellState(r - 1, c - 1).move!] } : undefined"
+  <div class="flex h-dvh flex-col bg-base-300 text-base-content">
+    <section class="flex h-1/2 flex-col">
+      <header class="relative flex items-center justify-between px-3 py-2">
+        <h1 class="text-lg font-black">
+          blocks
+        </h1>
+        <button
+          type="button"
+          class="btn btn-ghost btn-square btn-sm"
+          aria-label="Settings"
+          @click="menuOpen = !menuOpen"
         >
-          <template v-if="cellState(r - 1, c - 1).move !== undefined && cellState(r - 1, c - 1).filled">
-            {{ cellState(r - 1, c - 1).move! + 1 }}
-          </template>
+          <Icon name="tabler:settings" size="22" />
+        </button>
+
+        <div
+          v-if="menuOpen"
+          class="absolute right-2 top-11 z-30 w-64 space-y-3 rounded-box bg-base-100 p-3 shadow-xl"
+        >
+          <label class="block">
+            <span class="text-xs opacity-70">Play style</span>
+            <select v-model="game" class="select select-sm w-full">
+              <option v-for="g in GAMES" :key="g.id" :value="g.id">{{ g.label }}</option>
+            </select>
+          </label>
+          <label class="block">
+            <span class="text-xs opacity-70">Board size</span>
+            <select v-model.number="size" class="select select-sm w-full">
+              <option v-for="n in BOARD_SIZES" :key="n" :value="n">{{ n }}x{{ n }}</option>
+            </select>
+          </label>
+          <label class="block">
+            <span class="text-xs opacity-70">Shapes per round</span>
+            <select v-model.number="pieceCount" class="select select-sm w-full">
+              <option v-for="n in PIECE_COUNTS" :key="n" :value="n">{{ n }}</option>
+            </select>
+          </label>
+          <div class="flex gap-2">
+            <button class="btn btn-sm flex-1" :disabled="busy" @click="resetBoard(); menuOpen = false">
+              Reset
+            </button>
+            <button class="btn btn-sm flex-1" :disabled="busy" @click="startEdit">
+              Edit board
+            </button>
+          </div>
         </div>
-      </template>
-    </div>
+      </header>
 
-    <div class="flex items-center justify-center gap-2 px-3 py-3">
-      <button class="btn btn-primary" :disabled="busy || !cameraReady" @click="refresh">
-        Refresh
-      </button>
-      <button class="btn btn-ghost" :disabled="busy" @click="resetBoard">
-        Reset
-      </button>
-    </div>
+      <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 pb-2">
+        <div
+          class="grid aspect-square gap-0.5 rounded bg-base-100 p-1"
+          :style="{
+            width: 'min(92vw, calc(50dvh - 5.5rem))',
+            gridTemplateColumns: `repeat(${size}, minmax(0, 1fr))`,
+          }"
+        >
+          <div
+            v-for="bit in size * size"
+            :key="bit"
+            class="rounded-sm"
+            :class="[
+              isOn(bit - 1) ? (cellStyle(bit - 1) ? '' : 'bg-primary') : 'bg-base-300',
+              placing.has(bit - 1) ? 'cell-place' : '',
+              isClearing(bit - 1) ? 'cell-clear' : '',
+              editing ? 'cursor-pointer' : '',
+            ]"
+            :style="cellStyle(bit - 1)"
+            @click="cellTap(bit - 1)"
+          />
+        </div>
+        <div class="flex h-7 items-center gap-2 text-xs opacity-70">
+          <span>{{ statusLine }}</span>
+          <button v-if="editing" class="btn btn-primary btn-xs" @click="doneEditing">
+            Done
+          </button>
+        </div>
+      </div>
+    </section>
 
-    <div class="mx-auto h-32 w-48 overflow-hidden rounded">
-      <video
-        ref="videoEl"
-        class="size-full object-cover"
-        playsinline
-        muted
-      />
-      <canvas ref="canvasEl" class="hidden" />
-    </div>
-
-    <p v-if="cameraError" class="px-3 text-sm text-error">
-      {{ cameraError }}
-    </p>
-    <p v-if="visionError" class="px-3 text-sm text-error">
-      {{ visionError }}
-    </p>
+    <section class="flex h-1/2 flex-col bg-base-200">
+      <div class="min-h-0 flex-1 overflow-y-auto p-3">
+        <div class="mx-auto grid max-w-md grid-cols-4 gap-3">
+          <BlocksShapeButton
+            v-for="s in shapes"
+            :key="s.id"
+            :cells="s.cells"
+            :count="counts(s.id)"
+            :disabled="busy || editing"
+            @add="add(s.id)"
+            @remove="remove(s.id)"
+          />
+        </div>
+      </div>
+      <footer class="py-1 text-center text-xs opacity-60">
+        blocks v{{ appVersion }}
+      </footer>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.cell-place {
+  animation: place-in 300ms ease-out both;
+}
+.cell-clear {
+  animation: clear-out 300ms ease-in both;
+}
+@keyframes place-in {
+  from {
+    transform: translateY(60dvh) scale(0.6);
+    opacity: 0.4;
+  }
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+@keyframes clear-out {
+  to {
+    transform: scale(0);
+    opacity: 0;
+  }
+}
+</style>
