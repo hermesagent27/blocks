@@ -8,8 +8,6 @@ import { cellBit, shapeDims } from "./shapes";
 // dir so relative resolution works without allowImportingTsExtensions.
 
 export const BOARD_SIZE = 8;
-const ROW_MASK
-  = (1n << BigInt(BOARD_SIZE)) - 1n; // low 8 bits
 
 export type Placement = {
   piece: number;
@@ -20,14 +18,14 @@ export type Placement = {
 export type Move = { piece: number; r: number; c: number; mask: bigint };
 
 /** All legal placements of each piece on `board` (bigint occupancy, 64 bits). */
-export function legalPlacements(board: bigint, pieces: Shape[]): Placement[][] {
+export function legalPlacements(board: bigint, pieces: Shape[], n = BOARD_SIZE): Placement[][] {
   return pieces.map((shape, piece) => {
     const { w, h } = shapeDims(shape);
     const out: Placement[] = [];
-    for (let r = 0; r + h <= BOARD_SIZE; r++) {
-      for (let c = 0; c + w <= BOARD_SIZE; c++) {
+    for (let r = 0; r + h <= n; r++) {
+      for (let c = 0; c + w <= n; c++) {
         let mask = 0n;
-        for (const [dr, dc] of shape) mask |= cellBit(r + dr, c + dc);
+        for (const [dr, dc] of shape) mask |= cellBit(r + dr, c + dc, n);
         if ((board & mask) === 0n)
           out.push({ piece, mask, anchors: [r, c] });
       }
@@ -36,27 +34,33 @@ export function legalPlacements(board: bigint, pieces: Shape[]): Placement[][] {
   });
 }
 
-/** Resolve full-row/full-column clears. Returns the board after clearing. */
-export function resolveClears(board: bigint): bigint {
+/** Mask of every cell in a full row or column. */
+export function clearMask(board: bigint, n = BOARD_SIZE): bigint {
+  const rowMask = (1n << BigInt(n)) - 1n;
   let clear = 0n;
-  for (let r = 0; r < BOARD_SIZE; r++) {
-    const rowBits = ((board >> BigInt(r * BOARD_SIZE)) & ROW_MASK) as bigint;
-    if (rowBits === ROW_MASK) {
-      for (let c = 0; c < BOARD_SIZE; c++) clear |= cellBit(r, c);
+  for (let r = 0; r < n; r++) {
+    if (((board >> BigInt(r * n)) & rowMask) === rowMask) {
+      for (let c = 0; c < n; c++) clear |= cellBit(r, c, n);
     }
   }
-  for (let c = 0; c < BOARD_SIZE; c++) {
+  for (let c = 0; c < n; c++) {
     let full = true;
-    for (let r = 0; r < BOARD_SIZE; r++) {
-      if (((board >> BigInt(r * BOARD_SIZE + c)) & 1n) === 0n) {
+    for (let r = 0; r < n; r++) {
+      if (((board >> BigInt(r * n + c)) & 1n) === 0n) {
         full = false;
         break;
       }
     }
     if (full) {
-      for (let r = 0; r < BOARD_SIZE; r++) clear |= cellBit(r, c);
+      for (let r = 0; r < n; r++) clear |= cellBit(r, c, n);
     }
   }
+  return clear;
+}
+
+/** Resolve full-row/full-column clears. Returns the board after clearing. */
+export function resolveClears(board: bigint, n = BOARD_SIZE): bigint {
+  const clear = clearMask(board, n);
   return clear ? (board & ~clear) : board;
 }
 
@@ -76,7 +80,7 @@ type Node = { board: bigint; moves: Move[]; score: number };
  * Beam search (width 64) over piece placements. Prefers moves that clear
  * lines immediately, then leaves space for the remaining pieces.
  */
-export function planOrder(board: bigint, pieces: Shape[]): Move[] | null {
+export function planOrder(board: bigint, pieces: Shape[], n = BOARD_SIZE): Move[] | null {
   if (!pieces.length)
     return [];
   let frontier: Node[] = [{ board, moves: [], score: 0 }];
@@ -88,18 +92,18 @@ export function planOrder(board: bigint, pieces: Shape[]): Move[] | null {
       for (let i = 0; i < remaining.length; i++) {
         const piece = pieces.indexOf(remaining[i]!);
         const { w, h } = shapeDims(remaining[i]!);
-        for (let r = 0; r + h <= BOARD_SIZE; r++) {
-          for (let c = 0; c + w <= BOARD_SIZE; c++) {
+        for (let r = 0; r + h <= n; r++) {
+          for (let c = 0; c + w <= n; c++) {
             let mask = 0n;
-            for (const [dr, dc] of remaining[i]!) mask |= cellBit(r + dr, c + dc);
+            for (const [dr, dc] of remaining[i]!) mask |= cellBit(r + dr, c + dc, n);
             if ((node.board & mask) !== 0n)
               continue;
             const placed = node.board | mask;
-            const after = resolveClears(placed);
+            const after = resolveClears(placed, n);
             const clears = popcount(placed) - popcount(after);
             // Tiny bias toward the bottom rows, weighted so lower shapes are played first
             const bottomBias = (r + h - 1) * (pieces.length - depth) * 0.01;
-            const score = node.score + clears * 100 + (64 - popcount(after)) + bottomBias;
+            const score = node.score + clears * 100 + (n * n - popcount(after)) + bottomBias;
             next.push({
               board: after,
               moves: [...node.moves, { piece, r, c, mask }],
@@ -118,11 +122,12 @@ export function planOrder(board: bigint, pieces: Shape[]): Move[] | null {
 }
 
 /** Which cells of the recommended move should be highlighted on screen. */
-export function moveCells(move: Move): [number, number][] {
+export function moveCells(move: Move, n = BOARD_SIZE): [number, number][] {
   const out: [number, number][] = [];
-  for (let bit = 0n; bit < 64n; bit++) {
+  const size = BigInt(n);
+  for (let bit = 0n; bit < size * size; bit++) {
     if ((move.mask >> bit) & 1n)
-      out.push([Number(bit / 8n), Number(bit % 8n)]);
+      out.push([Number(bit / size), Number(bit % size)]);
   }
   return out;
 }

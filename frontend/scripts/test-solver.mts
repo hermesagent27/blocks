@@ -86,3 +86,16 @@ test("estimateCell finds the cell size when no piece is one cell thick", async (
   const boxes = [{ x: 0, y: 0, w: 80, h: 80 }, { x: 0, y: 0, w: 52, h: 53 }, { x: 0, y: 0, w: 80, h: 80 }];
   assert.ok(Math.abs(estimateCell(boxes) - 26.5) < 1);
 });
+
+test("clears respect board size", () => {
+  const row = Array.from({ length: 6 }, (_, c): [number, number] => [2, c]);
+  let b = 0n;
+  for (const [r, c] of row) b |= cellBit(r, c, 6);
+  assert.equal(resolveClears(b, 6), 0n);
+});
+
+test("triumph shape library", async () => {
+  const { TRIUMPH_SHAPES } = await import("../app/utils/games.ts");
+  assert.equal(TRIUMPH_SHAPES.length, 1 + 8 + 4 + 4 + 8 + 3 + 4);
+  assert.equal(new Set(TRIUMPH_SHAPES.map(s => shapeKey(s.cells))).size, TRIUMPH_SHAPES.length);
+});
