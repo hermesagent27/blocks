@@ -97,7 +97,9 @@ export function planOrder(board: bigint, pieces: Shape[]): Move[] | null {
             const placed = node.board | mask;
             const after = resolveClears(placed);
             const clears = popcount(placed) - popcount(after);
-            const score = node.score + clears * 100 + (64 - popcount(after));
+            // Tiny bias toward the bottom rows, weighted so lower shapes are played first
+            const bottomBias = (r + h - 1) * (pieces.length - depth) * 0.01;
+            const score = node.score + clears * 100 + (64 - popcount(after)) + bottomBias;
             next.push({
               board: after,
               moves: [...node.moves, { piece, r, c, mask }],

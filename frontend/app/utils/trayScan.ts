@@ -6,6 +6,23 @@ import { estimateCell, maskToShape } from "./detect";
 import { normalize } from "./shapes";
 
 type Box = { x: number; y: number; w: number; h: number };
+export type TrayPiece = { shape: Shape; color: string };
+
+const median = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1] ?? 0;
+
+/** Median colour of the saturated pixels inside a piece's box, as a CSS hex string. */
+function pieceColor(rgba: Uint8Array, mask: Uint8Array, W: number, b: Box): string {
+  const ch: number[][] = [[], [], []];
+  for (let y = b.y; y < b.y + b.h; y++) {
+    for (let x = b.x; x < b.x + b.w; x++) {
+      const i = y * W + x;
+      if (!mask[i])
+        continue;
+      for (let k = 0; k < 3; k++) ch[k]!.push(rgba[i * 4 + k]!);
+    }
+  }
+  return `#${ch.map(v => median(v).toString(16).padStart(2, "0")).join("")}`;
+}
 
 /**
  * `cv` is an OpenCV.js instance and `src` an RGBA Mat. Pieces are glowing
@@ -13,6 +30,11 @@ type Box = { x: number; y: number; w: number; h: number };
  * lowest band of blobs (above the footer logo), which holds for any theme.
  */
 export function detectTrayShapes(cv: any, src: any): Shape[] {
+  return detectTrayPieces(cv, src).map(p => p.shape);
+}
+
+/** Like detectTrayShapes, but also reports each piece's colour. Ordered left to right. */
+export function detectTrayPieces(cv: any, src: any): TrayPiece[] {
   const W = src.cols;
   const H = src.rows;
   const rgb = new cv.Mat();
@@ -81,8 +103,11 @@ export function detectTrayShapes(cv: any, src: any): Shape[] {
     const cell = estimateCell(boxes);
     const data = filled.data as Uint8Array;
     return boxes
-      .map(b => normalize(maskToShape(data, W, b, cell)))
-      .filter(s => s.length > 0);
+      .map(b => ({
+        shape: normalize(maskToShape(data, W, b, cell)),
+        color: pieceColor(src.data as Uint8Array, mask.data as Uint8Array, W, b),
+      }))
+      .filter(p => p.shape.length > 0);
   }
   finally {
     rgb.delete();
