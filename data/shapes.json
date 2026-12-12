@@ -1608,17 +1608,6 @@
   ],
   "wagr": [
     {
-      "id": "triumph-0",
-      "label": "triumph 1",
-      "cells": [
-        [
-          0,
-          0
-        ]
-      ],
-      "tag": "Dot"
-    },
-    {
       "id": "triumph-1",
       "label": "triumph 2",
       "cells": [
