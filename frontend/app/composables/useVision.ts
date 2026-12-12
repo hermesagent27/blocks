@@ -1,9 +1,9 @@
 // app/composables/useVision.ts
 import type { Shape } from "~/utils/shapes";
 
-import { detectTrayShapes } from "~/utils/trayScan";
+import { detectTrayPieces } from "~/utils/trayScan";
 
-export type TrayScan = { pieceShapes: Shape[] };
+export type TrayScan = { pieceShapes: Shape[]; pieceColors: string[] };
 
 let cvReady: Promise<any> | null = null;
 
@@ -46,7 +46,8 @@ export function useVision() {
     canvas.getContext("2d")!.drawImage(source, 0, 0, canvas.width, canvas.height);
     const src = cv.imread(canvas);
     try {
-      return { pieceShapes: detectTrayShapes(cv, src) };
+      const pieces = detectTrayPieces(cv, src);
+      return { pieceShapes: pieces.map(p => p.shape), pieceColors: pieces.map(p => p.color) };
     }
     finally {
       src.delete();

@@ -34,7 +34,7 @@ export function projectBoardPoint(corners: Point[], u: number, v: number): Point
 }
 
 /** Sample points (unit square) for the center of each board cell. */
-export function cellCenters(): Point[][] {
+export function cellCenters(): { u: number; v: number }[][] {
   return Array.from({ length: BOARD_H }, (_, r) =>
     Array.from({ length: BOARD_W }, (_, c) => ({ u: (c + 0.5) / BOARD_W, v: (r + 0.5) / BOARD_H })));
 }
@@ -116,7 +116,7 @@ export function groupTray(mask: boolean[][], w: number, h: number): TrayPiece[] 
       const y = Math.floor(i / w);
       const x = i % w;
       cells.push({ x, y });
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as [number, number][]) {
         const nx = x + dx;
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= w || ny >= h)

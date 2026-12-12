@@ -8,26 +8,26 @@ const { videoEl, canvasEl, ready: cameraReady, error: cameraError, start: startC
 const { warmup, scan, error: visionError } = useVision();
 
 const { appVersion } = useRuntimeConfig().public;
-const ANIMATION_MS = 300;
-const COLORS = ["#ef4444", "#facc15", "#16a34a"];
+const SHAPE_MS = 250;
 
 // The virtual board starts empty and only evolves from the moves we play on it.
 const board = ref(0n);
-const placed = ref<Map<number, number>>(new Map()); // cell index -> move index (just-played highlight)
+const placed = ref<Map<number, number>>(new Map()); // cell index -> tray position, left to right (just-played highlight)
 const statusLine = ref("Point the camera at the tray, then tap Refresh");
+const pieceColors = ref<string[]>([]); // tray position -> original block colour
 const busy = ref(false);
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 async function animate(moves: Move[]) {
-  const step = ANIMATION_MS / moves.length;
+  const step = SHAPE_MS;
   placed.value = new Map();
-  for (const [i, move] of moves.entries()) {
+  for (const move of moves) {
     board.value |= move.mask;
     const next = new Map(placed.value);
     for (let bit = 0; bit < BOARD_SIZE * BOARD_SIZE; bit++) {
       if ((move.mask >> BigInt(bit)) & 1n)
-        next.set(bit, i);
+        next.set(bit, move.piece);
     }
     placed.value = next;
     await sleep(step / 2);
@@ -49,6 +49,7 @@ async function refresh() {
   try {
     const result = await scan(frame);
     const shapes = result.pieceShapes;
+    pieceColors.value = result.pieceColors;
     if (!shapes.length) {
       statusLine.value = "No shapes found";
       return;
@@ -100,7 +101,7 @@ onMounted(() => {
           class="flex items-center justify-center rounded-sm text-xs font-black text-white transition-colors"
           :class="cellState(r - 1, c - 1).filled ? 'bg-primary' : 'bg-base-300'"
           :style="cellState(r - 1, c - 1).move !== undefined && cellState(r - 1, c - 1).filled
-            ? { backgroundColor: COLORS[cellState(r - 1, c - 1).move! % COLORS.length] } : undefined"
+            ? { backgroundColor: pieceColors[cellState(r - 1, c - 1).move!] } : undefined"
         >
           <template v-if="cellState(r - 1, c - 1).move !== undefined && cellState(r - 1, c - 1).filled">
             {{ cellState(r - 1, c - 1).move! + 1 }}
