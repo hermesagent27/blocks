@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import type { GameId, ShapeDef } from "~/utils/games";
+import type { ShapeSets } from "~/utils/githubShapes";
 import type { Move } from "~/utils/solver";
 
 import { BOARD_SIZES, DEFAULT_BOARD_SIZE, GAMES, PIECE_COUNTS, SHAPES_BY_GAME } from "~/utils/games";
+import { loadShapes, saveShapes } from "~/utils/githubShapes";
 import { normalize } from "~/utils/shapes";
 import { clearMask, planOrder, resolveClears } from "~/utils/solver";
 
@@ -24,24 +26,33 @@ const clearing = ref(0n);
 const lastSlot = ref<Map<number, number>>(new Map()); // cell index -> slot, colours of filled cells
 const selected = ref<string[]>([]);
 
-const STORAGE_KEY = "blocks.shapes";
-const shapeSets = ref<Record<GameId, ShapeDef[]>>(JSON.parse(JSON.stringify(SHAPES_BY_GAME)));
+const shapeSets = ref<ShapeSets>(JSON.parse(JSON.stringify(SHAPES_BY_GAME)));
 const editingShapes = ref(false);
+const dirty = ref(false);
+const saving = ref(false);
 const draft = ref<{ id: string | null; cells: string[] } | null>(null);
 const EDITOR_SIZE = 5;
 
-onMounted(() => {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved)
-      shapeSets.value = { ...shapeSets.value, ...JSON.parse(saved) };
-  }
-  catch {}
+onMounted(async () => {
+  const remote = await loadShapes();
+  if (remote && !dirty.value)
+    shapeSets.value = { ...shapeSets.value, ...remote };
 });
 
-watch(shapeSets, (value) => {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
-}, { deep: true });
+async function commitShapes() {
+  saving.value = true;
+  try {
+    await saveShapes(shapeSets.value);
+    dirty.value = false;
+    statusLine.value = "Shapes saved to GitHub";
+  }
+  catch {
+    statusLine.value = "Save failed — check the server's GitHub token";
+  }
+  finally {
+    saving.value = false;
+  }
+}
 
 const shapes = computed(() => shapeSets.value[game.value]);
 const shapeById = computed(() => new Map(shapes.value.map(s => [s.id, s])));
@@ -92,11 +103,13 @@ function saveDraft() {
     list[i] = { ...list[i]!, cells };
   else
     list.push({ id: `custom-${Date.now()}`, label: "Custom", cells });
+  dirty.value = true;
   draft.value = null;
 }
 
 function deleteShape(id: string) {
   shapeSets.value[game.value] = shapes.value.filter(s => s.id !== id);
+  dirty.value = true;
 }
 
 function add(id: string) {
@@ -311,6 +324,9 @@ function cellStyle(bit: number) {
           <div class="flex gap-2">
             <button class="btn btn-sm" @click="openDraft()">
               Add shape
+            </button>
+            <button class="btn btn-secondary btn-sm" :disabled="!dirty || saving" @click="commitShapes">
+              Save to GitHub
             </button>
             <button class="btn btn-primary btn-sm" @click="doneShapeEdit">
               Done
