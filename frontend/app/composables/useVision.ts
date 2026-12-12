@@ -2,6 +2,7 @@
 import type { Shape } from "~/utils/shapes";
 
 import { detectTrayPieces } from "~/utils/trayScan";
+import { voteReadings } from "~/utils/vote";
 
 export type TrayScan = { pieceShapes: Shape[]; pieceColors: string[] };
 
@@ -54,5 +55,12 @@ export function useVision() {
     }
   }
 
-  return { warmup, scan, error };
+  /** Scan several frames and keep the most common reading (ties go to the most pieces). */
+  async function scanVoted(frames: HTMLCanvasElement[]): Promise<TrayScan> {
+    const results: TrayScan[] = [];
+    for (const f of frames) results.push(await scan(f));
+    return voteReadings(results);
+  }
+
+  return { warmup, scan, scanVoted, error };
 }
