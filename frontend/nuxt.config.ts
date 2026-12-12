@@ -5,6 +5,11 @@ import pkg from "./package.json";
 export default defineNuxtConfig({
   compatibilityDate: "2025-07-15",
   runtimeConfig: {
+    // Private (server-only); set NUXT_GITHUB_TOKEN in the environment.
+    githubToken: "",
+    githubRepo: "hermesagent27/blocks",
+    githubBranch: "main",
+    githubShapesPath: "data/shapes.json",
     public: { appVersion: pkg.version },
   },
   devtools: { enabled: true },
