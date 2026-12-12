@@ -10,6 +10,10 @@ Look at the [Nuxt documentation](https://nuxt.com/docs/getting-started/introduct
 - `scripts/`: Agent Python scripts, including skills and general scripts.
 - `.hermes/plans/`: Planning files for the agent to logically plan out features.
 
+## Versioning
+
+The app version lives in `frontend/package.json` and is shown next to the title. Bump it with every change (`npm version patch|minor --no-git-tag-version` in `frontend/`).
+
 ## Setup
 
 Make sure to install dependencies:

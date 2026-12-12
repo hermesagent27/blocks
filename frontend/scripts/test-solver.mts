@@ -63,3 +63,16 @@ test("shapeKey normalizes translation", () => {
 });
 
 test("board size is 8", () => assert.equal(BOARD_SIZE, 8));
+
+test("maskToShape snaps a blob to its cell grid", async () => {
+  const { maskToShape } = await import("../app/utils/detect.ts");
+  // L piece: 2x2 cells of 10px with the top-right cell empty, offset (5,5) in a 40x40 mask.
+  const w = 40;
+  const mask = new Uint8Array(w * w);
+  const fill = (x0: number, y0: number) => {
+    for (let y = y0; y < y0 + 10; y++) for (let x = x0; x < x0 + 10; x++) mask[y * w + x] = 1;
+  };
+  fill(5, 5); fill(5, 15); fill(15, 15);
+  const cells = maskToShape(mask, w, { x: 5, y: 5, w: 20, h: 20 }, 10);
+  assert.equal(shapeKey(cells), shapeKey(L3));
+});

@@ -1,29 +1,27 @@
 // app/composables/useVision.ts
-import type { Point, TrayPiece } from "~/utils/detect";
-import { cellCenters, classifyCells, groupTray, orderCorners } from "~/utils/detect";
+import type { Box, Point } from "~/utils/detect";
+import type { Shape } from "~/utils/shapes";
+import { maskToShape, orderCorners } from "~/utils/detect";
+import { normalize } from "~/utils/shapes";
 
 export type BoardScan = {
   corners: Point[];
-  filled: boolean[][];
-  pieces: TrayPiece[];
-  cellRgba: string[][];
+  pieceShapes: Shape[];
 };
-
-declare global {
-  interface Window { cv?: any }
-}
 
 let cvReady: Promise<any> | null = null;
 
 async function loadCv(): Promise<any> {
-  if (window.cv) return window.cv;
-  cvReady ??= new Promise((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "https://docs.opencv.org/5.0.0/opencv.js";
-    script.onload = () => resolve(window.cv);
-    script.onerror = () => reject(new Error("OpenCV failed to load"));
-    document.head.appendChild(script);
-  });
+  // Bundled with the app so it works offline and doesn't depend on a CDN URL.
+  cvReady ??= (async () => {
+    const mod: any = await import("@techstark/opencv-js");
+    let cv: any = mod.default ?? mod;
+    if (cv?.then) cv = await cv;
+    if (cv?.default?.then) cv = await cv.default();
+    if (cv?.then) cv = await cv;
+    if (!cv?.imread) throw new Error("OpenCV failed to load");
+    return cv;
+  })();
   return cvReady;
 }
 
@@ -82,60 +80,47 @@ export function useVision() {
       }
       if (!best) return null;
 
-      // Warp to a known square so cell sampling is distance-invariant.
-      const warpSize = 8 * 80;
-      const from = cv.matFromArray(4, 1, cv.CV_32FC2, best.flatMap(p => [p.x, p.y]));
-      const to = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, warpSize, 0, warpSize, warpSize, 0, warpSize]);
-      const m = cv.getPerspectiveTransform(from, to);
-      const warped = new cv.Mat();
-      cv.warpPerspective(src, warped, m, new cv.Size(warpSize, warpSize));
-      const rgba = (() => {
-        const out = new Uint8ClampedArray(warpSize * warpSize * 4);
-        const px = warped.data;
-        // RGBA already after imread on the warped mat
-        out.set(px.subarray(0, out.length));
-        return out;
-      })();
-      const centers = cellCenters();
-      const sat: number[][] = []; const val: number[][] = []; const cellRgba: string[][] = [];
-      for (let r = 0; r < 8; r++) {
-        sat.push([]); val.push([]); cellRgba.push([]);
-        for (let c = 0; c < 8; c++) {
-          const pt = centers[r]![c]!;
-          const x = Math.round(pt.u * warpSize); const y = Math.round(pt.v * warpSize);
-          const i = (y * warpSize + x) * 4;
-          const R = rgba[i]!, G = rgba[i + 1]!, B = rgba[i + 2]!;
-          const mx = Math.max(R, G, B), mn = Math.min(R, G, B);
-          sat[r]!.push(mx ? (mx - mn) / mx : 0);
-          val[r]!.push(mx / 255);
-          cellRgba[r]!.push(`rgb(${R},${G},${B})`);
-        }
-      }
-      const filled = classifyCells(sat, val);
+      // Board corners only locate the tray (below the board) and give a cell-size cap.
+      const boardBottom = Math.round(Math.max(best[2]!.y, best[3]!.y));
+      const boardCell = Math.hypot(best[1]!.x - best[0]!.x, best[1]!.y - best[0]!.y) / 8;
+      if (boardBottom >= src.rows - 4) return { corners: best, pieceShapes: [] };
 
-      // Tray pieces: below the board, segment saturated blobs.
-      const trayTop = Math.min(...best.map(p => Math.max(p.y, best[2]!.y, best[3]!.y)));
-      const trayRoi = new cv.Rect(0, Math.round(trayTop / scale), source.width, source.height - Math.round(trayTop / scale));
-      void trayRoi;
-      const trayMat = cv.imread(source); // ROI via numpy-slice isn't available; cheap enough
-      const trayHsv = new cv.Mat();
-      cv.cvtColor(trayMat, trayHsv, cv.COLOR_RGBA2RGB);
-      cv.cvtColor(trayHsv, trayHsv, cv.COLOR_RGB2HSV);
-      const trayMask = new cv.Mat();
-      cv.inRange(trayHsv, new cv.Scalar(0, 70, 40), new cv.Scalar(179, 255, 255), trayMask);
-      const trayContours = new cv.MatVector();
-      cv.findContours(trayMask, trayContours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-      const pieces: TrayPiece[] = [];
-      for (let i = 0; i < trayContours.size(); i++) {
-        const contour = trayContours.get(i);
-        const area = cv.contourArea(contour);
-        const box = cv.boundingRect(contour);
-        contour.delete();
-        if (area < 900) continue; // drop specks/labels
-        if (box.y < trayTop / scale) continue; // stay below the board
-        pieces.push({ points: [{ x: box.x, y: box.y }, { x: box.width, y: box.height }] as unknown as Point[], size: Math.round(area / 3600) });
+      const hsv = new cv.Mat(); const mask = new cv.Mat(); const merged = new cv.Mat();
+      let lo: any; let hi: any;
+      const trayContours = new cv.MatVector(); const trayHier = new cv.Mat();
+      const kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(7, 7));
+      try {
+        cv.cvtColor(src, hsv, cv.COLOR_RGBA2RGB);
+        cv.cvtColor(hsv, hsv, cv.COLOR_RGB2HSV);
+        lo = new cv.Mat(hsv.rows, hsv.cols, hsv.type(), [0, 70, 40, 0]);
+        hi = new cv.Mat(hsv.rows, hsv.cols, hsv.type(), [179, 255, 255, 255]);
+        cv.inRange(hsv, lo, hi, mask);
+        // Close gaps between a piece's cells so each piece is one blob.
+        cv.dilate(mask, merged, kernel);
+        cv.findContours(merged, trayContours, trayHier, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+        const boxes: Box[] = [];
+        for (let i = 0; i < trayContours.size(); i++) {
+          const contour = trayContours.get(i);
+          const area = cv.contourArea(contour);
+          const r = cv.boundingRect(contour);
+          contour.delete();
+          if (area < 400 || r.y < boardBottom) continue;
+          boxes.push({ x: r.x, y: r.y, w: r.width, h: r.height });
+        }
+        if (!boxes.length) return { corners: best, pieceShapes: [] };
+        // Assume at least one piece is one cell thick; cap at the board's cell size.
+        const cell = Math.min(boardCell, Math.min(...boxes.map(b => Math.min(b.w, b.h))));
+        const mdata = mask.data as Uint8Array;
+        const pieceShapes = boxes
+          .sort((p, q) => p.x - q.x)
+          .map(b => normalize(maskToShape(mdata, mask.cols, b, cell)))
+          .filter(sh => sh.length > 0);
+        return { corners: best, pieceShapes };
       }
-      return { corners: best, filled, pieces, cellRgba };
+      finally {
+        hsv.delete(); mask.delete(); merged.delete(); lo?.delete(); hi?.delete();
+        trayContours.delete(); trayHier.delete(); kernel.delete();
+      }
     }
     finally {
       src.delete(); gray.delete(); blur.delete(); edges.delete(); contours.delete(); hierarchy.delete();
