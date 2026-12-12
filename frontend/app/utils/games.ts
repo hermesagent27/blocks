@@ -3,7 +3,7 @@ import type { Shape } from "./shapes";
 
 import { shapeKey } from "./shapes";
 
-export type ShapeDef = { id: string; label: string; cells: Shape };
+export type ShapeDef = { id: string; label: string; cells: Shape; tag?: string };
 
 export const BOARD_SIZES = [6, 8, 10] as const;
 export const DEFAULT_BOARD_SIZE = 8;
