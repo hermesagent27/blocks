@@ -30,7 +30,7 @@ const shapeSets = ref<ShapeSets>(JSON.parse(JSON.stringify(SHAPES_BY_GAME)));
 const editingShapes = ref(false);
 const dirty = ref(false);
 const saving = ref(false);
-const draft = ref<{ id: string | null; cells: string[] } | null>(null);
+const draft = ref<{ id: string | null; cells: string[]; tag: string } | null>(null);
 const EDITOR_SIZE = 5;
 
 onMounted(async () => {
@@ -81,7 +81,62 @@ function openDraft(shape?: ShapeDef) {
   draft.value = {
     id: shape?.id ?? null,
     cells: shape ? shape.cells.map(([r, c]) => `${r},${c}`) : [],
+    tag: shape?.tag ?? "",
   };
+}
+
+const UNTAGGED = "Untagged";
+
+// Section order is the order each tag first appears in the shape list; untagged shapes come last.
+const sections = computed(() => {
+  const map = new Map<string, ShapeDef[]>();
+  for (const s of shapes.value) {
+    const key = s.tag || "";
+    if (!map.has(key))
+      map.set(key, []);
+    map.get(key)!.push(s);
+  }
+  const untagged = map.get("");
+  map.delete("");
+  const out = [...map].map(([tag, items]) => ({ tag, title: tag, items }));
+  if (untagged)
+    out.push({ tag: "", title: UNTAGGED, items: untagged });
+  return out;
+});
+
+const sectionId = (tag: string) => `section-${encodeURIComponent(tag || "untagged").replace(/%/g, "_")}`;
+
+function jumpTo(tag: string) {
+  document.getElementById(sectionId(tag))?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+const existingTags = computed(() => sections.value.map(s => s.tag).filter(Boolean));
+
+function setShapes(list: ShapeDef[]) {
+  shapeSets.value[game.value] = list;
+  dirty.value = true;
+}
+
+function moveShape(id: string, dir: -1 | 1) {
+  const list = [...shapes.value];
+  const i = list.findIndex(s => s.id === id);
+  const tag = list[i]?.tag || "";
+  let j = i + dir;
+  while (list[j] && (list[j]!.tag || "") !== tag)
+    j += dir;
+  if (!list[j])
+    return;
+  [list[i], list[j]] = [list[j]!, list[i]!];
+  setShapes(list);
+}
+
+function moveSection(index: number, dir: -1 | 1) {
+  const groups = sections.value.map(s => s.items);
+  const target = index + dir;
+  if (!groups[target] || sections.value[index]!.tag === "" || sections.value[target]!.tag === "")
+    return;
+  [groups[index], groups[target]] = [groups[target]!, groups[index]!];
+  setShapes(groups.flat());
 }
 
 function toggleDraftCell(r: number, c: number) {
@@ -99,10 +154,15 @@ function saveDraft() {
   const cells = normalize(draft.value.cells.map(k => k.split(",").map(Number) as [number, number]));
   const list = shapeSets.value[game.value];
   const i = list.findIndex(s => s.id === draft.value!.id);
-  if (i >= 0)
-    list[i] = { ...list[i]!, cells };
-  else
-    list.push({ id: `custom-${Date.now()}`, label: "Custom", cells });
+  const tag = draft.value.tag.trim() || undefined;
+  if (i >= 0) {
+    list[i] = { ...list[i]!, cells, tag };
+  }
+  else {
+    // Insert after the last shape of the tag so it lands in that section
+    const last = tag ? list.map(s => s.tag).lastIndexOf(tag) : -1;
+    list.splice(last >= 0 ? last + 1 : list.length, 0, { id: `custom-${Date.now()}`, label: "Custom", cells, tag });
+  }
   dirty.value = true;
   draft.value = null;
 }
@@ -318,6 +378,22 @@ function cellStyle(bit: number) {
     </section>
 
     <section class="flex h-1/2 flex-col bg-base-200">
+      <nav
+        v-if="sections.length > 1"
+        class="flex shrink-0 gap-2 overflow-x-auto px-3 py-1.5"
+        aria-label="Sections"
+      >
+        <a
+          v-for="sec in sections"
+          :key="sec.tag"
+          :href="`#${sectionId(sec.tag)}`"
+          class="btn btn-xs shrink-0"
+          @click.prevent="jumpTo(sec.tag)"
+        >
+          {{ sec.title }}
+        </a>
+      </nav>
+
       <div class="min-h-0 flex-1 overflow-y-auto p-3">
         <div v-if="editingShapes" class="mx-auto mb-3 flex max-w-md items-center justify-between">
           <span class="text-sm font-bold">Editing shapes</span>
@@ -350,6 +426,15 @@ function cellStyle(bit: number) {
               />
             </template>
           </div>
+          <input
+            v-model="draft.tag"
+            list="shape-tags"
+            class="input input-sm w-full"
+            placeholder="Tag (section)"
+          >
+          <datalist id="shape-tags">
+            <option v-for="t in existingTags" :key="t" :value="t" />
+          </datalist>
           <div class="flex justify-center gap-2">
             <button class="btn btn-primary btn-sm" :disabled="!draft.cells.length" @click="saveDraft">
               Save
@@ -360,28 +445,83 @@ function cellStyle(bit: number) {
           </div>
         </div>
 
-        <div class="mx-auto grid max-w-md grid-cols-4 gap-3">
-          <div v-for="s in shapes" :key="s.id" class="relative">
-            <BlocksShapeButton
-              :cells="s.cells"
-              :count="counts(s.id)"
-              :disabled="busy || editing"
-              @add="add(s.id)"
-              @remove="remove(s.id)"
-            />
-            <button
-              v-if="editingShapes"
-              type="button"
-              class="badge badge-error absolute -left-1 -top-1 z-10 cursor-pointer font-bold"
-              aria-label="Delete shape"
-              @click="deleteShape(s.id)"
-            >
-              &times;
-            </button>
+        <div class="mx-auto max-w-md space-y-4">
+          <div
+            v-for="(sec, si) in sections"
+            :id="sectionId(sec.tag)"
+            :key="sec.tag"
+            class="scroll-mt-2"
+          >
+            <div v-if="sections.length > 1 || sec.tag" class="mb-2 flex items-center justify-between">
+              <h2 class="text-xs font-bold uppercase tracking-wide opacity-70">
+                {{ sec.title }}
+              </h2>
+              <div v-if="editingShapes && sec.tag" class="flex gap-1">
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs"
+                  aria-label="Move section up"
+                  :disabled="si === 0"
+                  @click="moveSection(si, -1)"
+                >
+                  <Icon name="tabler:chevron-up" size="16" />
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-ghost btn-xs"
+                  aria-label="Move section down"
+                  :disabled="!sections[si + 1]?.tag"
+                  @click="moveSection(si, 1)"
+                >
+                  <Icon name="tabler:chevron-down" size="16" />
+                </button>
+              </div>
+            </div>
+            <div class="grid grid-cols-4 gap-3">
+              <div v-for="(s, i) in sec.items" :key="s.id" class="relative">
+                <BlocksShapeButton
+                  :cells="s.cells"
+                  :count="counts(s.id)"
+                  :disabled="busy || editing"
+                  @add="add(s.id)"
+                  @remove="remove(s.id)"
+                />
+                <template v-if="editingShapes">
+                  <button
+                    type="button"
+                    class="badge badge-error absolute -left-1 -top-1 z-10 cursor-pointer font-bold"
+                    aria-label="Delete shape"
+                    @click="deleteShape(s.id)"
+                  >
+                    &times;
+                  </button>
+                  <div class="absolute inset-x-0 -bottom-2 z-10 flex justify-center gap-1">
+                    <button
+                      type="button"
+                      class="badge badge-neutral cursor-pointer"
+                      aria-label="Move shape earlier"
+                      :disabled="i === 0"
+                      @click="moveShape(s.id, -1)"
+                    >
+                      <Icon name="tabler:chevron-left" size="12" />
+                    </button>
+                    <button
+                      type="button"
+                      class="badge badge-neutral cursor-pointer"
+                      aria-label="Move shape later"
+                      :disabled="i === sec.items.length - 1"
+                      @click="moveShape(s.id, 1)"
+                    >
+                      <Icon name="tabler:chevron-right" size="12" />
+                    </button>
+                  </div>
+                </template>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-      <footer class="py-1 text-center text-xs opacity-60">
+      <footer class="text-center text-[9px] leading-tight opacity-40">
         blocks v{{ appVersion }}
       </footer>
     </section>
