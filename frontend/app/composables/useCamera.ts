@@ -11,10 +11,13 @@ export function useCamera() {
     error.value = null;
     try {
       const s = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 960 } },
+        video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1440 } },
         audio: false,
       });
       stream.value = s;
+      // Best-effort: not every browser/camera supports these.
+      const track = s.getVideoTracks()[0];
+      await track?.applyConstraints({ advanced: [{ focusMode: "continuous", exposureMode: "continuous", whiteBalanceMode: "continuous" } as any] }).catch(() => {});
       if (videoEl.value) {
         videoEl.value.srcObject = s;
         await videoEl.value.play();
@@ -46,6 +49,22 @@ export function useCamera() {
     ctx.drawImage(v, 0, 0);
     return c;
   }
+  async function captureFrames(n: number, intervalMs = 80): Promise<HTMLCanvasElement[]> {
+    const frames: HTMLCanvasElement[] = [];
+    for (let i = 0; i < n; i++) {
+      const f = captureFrame();
+      if (!f)
+        break;
+      const copy = document.createElement("canvas");
+      copy.width = f.width;
+      copy.height = f.height;
+      copy.getContext("2d")!.drawImage(f, 0, 0);
+      frames.push(copy);
+      if (i < n - 1)
+        await new Promise(r => setTimeout(r, intervalMs));
+    }
+    return frames;
+  }
   onUnmounted(stop);
-  return { videoEl, canvasEl, ready: readonly(ready), error: readonly(error), start, stop, captureFrame };
+  return { videoEl, canvasEl, ready: readonly(ready), error: readonly(error), start, stop, captureFrame, captureFrames };
 }

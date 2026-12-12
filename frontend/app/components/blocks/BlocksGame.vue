@@ -4,8 +4,8 @@ import type { Move } from "~/utils/solver";
 import { cellBit } from "~/utils/shapes";
 import { BOARD_SIZE, planOrder, resolveClears } from "~/utils/solver";
 
-const { videoEl, canvasEl, ready: cameraReady, error: cameraError, start: startCamera, captureFrame } = useCamera();
-const { warmup, scan, error: visionError } = useVision();
+const { videoEl, canvasEl, ready: cameraReady, error: cameraError, start: startCamera, captureFrames } = useCamera();
+const { warmup, scanVoted, error: visionError } = useVision();
 
 const { appVersion } = useRuntimeConfig().public;
 const SHAPE_MS = 250;
@@ -39,15 +39,15 @@ async function animate(moves: Move[]) {
 async function refresh() {
   if (busy.value)
     return;
-  const frame = cameraReady.value ? captureFrame() : null;
-  if (!frame) {
+  const frames = cameraReady.value ? await captureFrames(5) : [];
+  if (!frames.length) {
     statusLine.value = "Camera not ready";
     return;
   }
   busy.value = true;
   statusLine.value = "Scanning…";
   try {
-    const result = await scan(frame);
+    const result = await scanVoted(frames);
     const shapes = result.pieceShapes;
     pieceColors.value = result.pieceColors;
     if (!shapes.length) {

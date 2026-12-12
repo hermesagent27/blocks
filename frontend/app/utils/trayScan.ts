@@ -24,6 +24,15 @@ function pieceColor(rgba: Uint8Array, mask: Uint8Array, W: number, b: Box): stri
   return `#${ch.map(v => median(v).toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** Median tilt (degrees, -45..45) of the blobs' min-area rectangles. */
+export function trayTilt(cv: any, contours: any[]): number {
+  const angles = contours.map((c) => {
+    const a = cv.minAreaRect(c).angle % 90;
+    return a > 45 ? a - 90 : a < -45 ? a + 90 : a;
+  });
+  return median(angles);
+}
+
 /**
  * `cv` is an OpenCV.js instance and `src` an RGBA Mat. Pieces are glowing
  * saturated blobs; they are told apart from the board by sitting in the
@@ -34,15 +43,19 @@ export function detectTrayShapes(cv: any, src: any): Shape[] {
 }
 
 /** Like detectTrayShapes, but also reports each piece's colour. Ordered left to right. */
-export function detectTrayPieces(cv: any, src: any): TrayPiece[] {
+export function detectTrayPieces(cv: any, src: any, deskewed = false): TrayPiece[] {
   const W = src.cols;
   const H = src.rows;
   const rgb = new cv.Mat();
   const hsv = new cv.Mat();
   const mask = new cv.Mat();
   const merged = new cv.Mat();
-  const lo = new cv.Mat(H, W, cv.CV_8UC3, [0, 60, 90, 0]);
+  const blur = new cv.Mat();
+  const chans = new cv.MatVector();
+  const sOnly = new cv.Mat();
+  const sOtsu = new cv.Mat();
   const hi = new cv.Mat(H, W, cv.CV_8UC3, [179, 255, 255, 0]);
+  let lo: any = null;
   const contours = new cv.MatVector();
   const hier = new cv.Mat();
   const k = Math.max(3, Math.round(W * 0.008) | 1);
@@ -50,7 +63,15 @@ export function detectTrayPieces(cv: any, src: any): TrayPiece[] {
   const filled = cv.Mat.zeros(H, W, cv.CV_8UC1);
   try {
     cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
-    cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV);
+    // Smooth sensor noise so mask edges and cell interiors are stable.
+    cv.GaussianBlur(rgb, blur, new cv.Size(3, 3), 0);
+    cv.cvtColor(blur, hsv, cv.COLOR_RGB2HSV);
+    // Adapt the saturation floor to lighting: Otsu split, clamped near the old fixed value.
+    cv.split(hsv, chans);
+    chans.get(1).copyTo(sOnly);
+    const otsu = cv.threshold(sOnly, sOtsu, 0, 255, cv.THRESH_BINARY | cv.THRESH_OTSU);
+    const satMin = Math.min(90, Math.max(40, Math.round(otsu * 0.6)));
+    lo = new cv.Mat(H, W, cv.CV_8UC3, [0, satMin, 90, 0]);
     cv.inRange(hsv, lo, hi, mask);
     // Merge a piece's cells and its glow into one blob.
     cv.dilate(mask, merged, kernel);
@@ -84,6 +105,23 @@ export function detectTrayPieces(cv: any, src: any): TrayPiece[] {
     const lowest = Math.max(...blobs.map(b => b.box.y + b.box.h / 2));
     const tray = blobs.filter(b => lowest - (b.box.y + b.box.h / 2) < H * 0.06);
 
+    // A tilted camera skews the cell grid; level the frame once, then rescan.
+    if (!deskewed) {
+      const angle = trayTilt(cv, tray.map(b => contours.get(b.idx)));
+      if (Math.abs(angle) >= 2 && Math.abs(angle) <= 30) {
+        const rotated = new cv.Mat();
+        const m = cv.getRotationMatrix2D(new cv.Point(W / 2, H / 2), angle, 1);
+        try {
+          cv.warpAffine(src, rotated, m, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(0, 0, 0, 255));
+          return detectTrayPieces(cv, rotated, true);
+        }
+        finally {
+          rotated.delete();
+          m.delete();
+        }
+      }
+    }
+
     const draw = new cv.MatVector();
     for (const b of tray) {
       draw.push_back(contours.get(b.idx));
@@ -114,7 +152,11 @@ export function detectTrayPieces(cv: any, src: any): TrayPiece[] {
     hsv.delete();
     mask.delete();
     merged.delete();
-    lo.delete();
+    lo?.delete();
+    blur.delete();
+    chans.delete();
+    sOnly.delete();
+    sOtsu.delete();
     hi.delete();
     contours.delete();
     hier.delete();

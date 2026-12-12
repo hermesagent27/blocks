@@ -145,11 +145,24 @@ export function maskToShape(mask: Uint8Array, width: number, box: Box, cell: num
   const cw = box.w / cols;
   const ch = box.h / rows;
   const cells: [number, number][] = [];
+  // Vote over the central half of each cell so one noisy pixel can't flip it.
+  const hx = Math.max(1, Math.floor(cw / 4));
+  const hy = Math.max(1, Math.floor(ch / 4));
+  const height = mask.length / width;
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const x = Math.min(Math.floor(box.x + (c + 0.5) * cw), width - 1);
-      const y = Math.floor(box.y + (r + 0.5) * ch);
-      if (mask[y * width + x])
+      const cx = Math.floor(box.x + (c + 0.5) * cw);
+      const cy = Math.floor(box.y + (r + 0.5) * ch);
+      let on = 0;
+      let total = 0;
+      for (let y = Math.max(0, cy - hy); y <= Math.min(height - 1, cy + hy); y++) {
+        for (let x = Math.max(0, cx - hx); x <= Math.min(width - 1, cx + hx); x++) {
+          total++;
+          if (mask[y * width + x])
+            on++;
+        }
+      }
+      if (total && on / total >= 0.5)
         cells.push([r, c]);
     }
   }
