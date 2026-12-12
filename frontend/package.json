@@ -1,12 +1,10 @@
 {
   "name": "blocks",
   "type": "module",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "scripts": {
     "test:solver": "tsx --test scripts/test-solver.mts",
-    "test:vote": "tsx --test scripts/test-vote.mts",
-    "test:vision": "tsx scripts/test-vision-fixtures.mts",
     "build": "nuxt build",
     "dev": "nuxt dev",
     "generate": "nuxt generate",
@@ -23,9 +21,7 @@
     "@nuxt/icon": "^2.2.0",
     "@nuxtjs/color-mode": "^4.0.0",
     "@tailwindcss/vite": "^4.1.18",
-    "@techstark/opencv-js": "^5.0.0-release.1",
     "nuxt": "^4.2.2",
-    "sharp": "^0.35.6",
     "tailwindcss": "^4.1.18",
     "vue": "^3.5.26",
     "vue-router": "^4.6.4"
