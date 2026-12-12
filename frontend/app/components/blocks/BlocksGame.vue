@@ -326,7 +326,7 @@ function cellStyle(bit: number) {
               Add shape
             </button>
             <button class="btn btn-secondary btn-sm" :disabled="!dirty || saving" @click="commitShapes">
-              Save to GitHub
+              Save
             </button>
             <button class="btn btn-primary btn-sm" @click="doneShapeEdit">
               Done
