@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { GameId, ShapeDef } from "~/utils/games";
+import type { ShapeDef } from "~/utils/games";
 import type { ShapeSets } from "~/utils/githubShapes";
 import type { Move } from "~/utils/solver";
 
@@ -12,7 +12,7 @@ const { appVersion } = useRuntimeConfig().public;
 const STEP_MS = 300;
 const PIECE_COLORS = ["#3b82f6", "#f59e0b", "#10b981", "#ec4899"];
 
-const game = ref<GameId>("triumph");
+const game = ref<string>("triumph");
 const size = ref<number>(DEFAULT_BOARD_SIZE);
 const pieceCount = ref<number>(3);
 const menuOpen = ref(false);
@@ -54,7 +54,45 @@ async function commitShapes() {
   }
 }
 
-const shapes = computed(() => shapeSets.value[game.value]);
+const ADD_STYLE = "__add__";
+const addingStyle = ref(false);
+const newStyleName = ref("");
+const styleOptions = computed(() => {
+  const builtIn = new Set<string>(GAMES.map(g => g.id));
+  return [
+    ...GAMES.map(g => ({ id: g.id as string, label: g.label as string })),
+    ...Object.keys(shapeSets.value).filter(k => !builtIn.has(k)).map(k => ({ id: k, label: k })),
+  ];
+});
+
+function onStyleChange(e: Event) {
+  const value = (e.target as HTMLSelectElement).value;
+  if (value === ADD_STYLE) {
+    (e.target as HTMLSelectElement).value = game.value;
+    newStyleName.value = "";
+    addingStyle.value = true;
+    return;
+  }
+  game.value = value;
+}
+
+function addStyle() {
+  const name = newStyleName.value.trim();
+  if (!name)
+    return;
+  const existing = styleOptions.value.find(o => o.label.toLowerCase() === name.toLowerCase());
+  if (existing) {
+    game.value = existing.id;
+  }
+  else {
+    shapeSets.value = { ...shapeSets.value, [name]: [] };
+    dirty.value = true;
+    game.value = name;
+  }
+  addingStyle.value = false;
+}
+
+const shapes = computed(() => shapeSets.value[game.value] ?? []);
 const shapeById = computed(() => new Map(shapes.value.map(s => [s.id, s])));
 const full = computed(() => selected.value.length >= pieceCount.value);
 
@@ -311,10 +349,23 @@ function cellStyle(bit: number) {
         >
           <label class="block">
             <span class="text-xs opacity-70">Play style</span>
-            <select v-model="game" class="select select-sm w-full">
-              <option v-for="g in GAMES" :key="g.id" :value="g.id">{{ g.label }}</option>
+            <select :value="game" class="select select-sm w-full" @change="onStyleChange">
+              <option v-for="g in styleOptions" :key="g.id" :value="g.id">{{ g.label }}</option>
+              <option :value="ADD_STYLE">+ Add new play style…</option>
             </select>
           </label>
+          <form v-if="addingStyle" class="flex gap-2" @submit.prevent="addStyle">
+            <input
+              v-model="newStyleName"
+              class="input input-sm min-w-0 flex-1"
+              placeholder="Play style name"
+              maxlength="30"
+              autofocus
+            >
+            <button type="submit" class="btn btn-sm btn-primary" :disabled="!newStyleName.trim()">
+              Add
+            </button>
+          </form>
           <button
             type="button"
             class="-mt-2 block text-xs text-blue-500"
