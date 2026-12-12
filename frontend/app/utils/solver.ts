@@ -75,6 +75,18 @@ function popcount(b: bigint): number {
 
 type Node = { board: bigint; moves: Move[]; bonus: number; score: number };
 
+export type PlanOptions = {
+  /**
+   * Streak-lookahead bias: penalize placements that add cells to rows/columns
+   * already at least this full (of n) without completing them, so future
+   * line-clears stay reachable and the player's streak stays alive.
+   * Pass 0 (default) to disable. Typical value: Math.ceil(n * 5 / 8).
+   */
+  preserveThreshold?: number;
+  /** Weight multiplier for the preserve penalty. Default 3. */
+  preserveWeight?: number;
+}
+
 /**
  * Heuristic quality of a board (higher is better). Favors one large contiguous
  * free region, few tiny pockets, a short free/occupied boundary (pieces hug
@@ -144,13 +156,46 @@ export function evaluateBoard(board: bigint, n = BOARD_SIZE): number {
 }
 
 /**
+ * Count rows/columns of `board` with occupancy >= threshold.
+ * Used by the streak lookahead: placements that grow this count without
+ * clearing are "altering the board" toward clutter, making the next clear harder.
+ */
+export function nearLineCount(board: bigint, threshold: number, n = BOARD_SIZE): number {
+  if (threshold <= 0)
+    return 0;
+  let count = 0;
+  const rowMask = (1n << BigInt(n)) - 1n;
+  for (let r = 0; r < n; r++) {
+    if (popcount((board >> BigInt(r * n)) & rowMask) >= threshold)
+      count++;
+  }
+  for (let c = 0; c < n; c++) {
+    let occ = 0;
+    for (let r = 0; r < n; r++) {
+      if (((board >> BigInt(r * n + c)) & 1n) !== 0n)
+        occ++;
+    }
+    if (occ >= threshold)
+      count++;
+  }
+  return count;
+}
+
+/**
  * Pick an order to play `pieces` on `board` maximising line clears.
  * Beam search (width 64) over piece placements. Prefers moves that clear
  * lines, then boards that keep free space contiguous (see evaluateBoard).
+ *
+ * When `opts.preserveThreshold > 0` (streak alive), placements that clear
+ * nothing get an extra penalty per near-complete row/column they touch —
+ * placements that grow near-line occupancy without finishing a line make the
+ * next clear harder to reach, so the solver avoids them to keep a streak alive.
  */
-export function planOrder(board: bigint, pieces: Shape[], n = BOARD_SIZE): Move[] | null {
+export function planOrder(board: bigint, pieces: Shape[], n = BOARD_SIZE, opts: PlanOptions = {}): Move[] | null {
   if (!pieces.length)
     return [];
+  const threshold = opts.preserveThreshold ?? 0;
+  const preserveWeight = opts.preserveWeight ?? 3;
   let frontier: Node[] = [{ board, moves: [], bonus: 0, score: 0 }];
   const WIDTH = 64;
   for (let depth = 0; depth < pieces.length; depth++) {
@@ -170,8 +215,16 @@ export function planOrder(board: bigint, pieces: Shape[], n = BOARD_SIZE): Move[
             const after = resolveClears(placed, n);
             const clears = popcount(placed) - popcount(after);
             const bonus = node.bonus + clears * 100;
+            // Streak lookahead: a placement that clears nothing but leaves the
+            // board with more nearly-full rows/columns has "altered the board"
+            // against the streak. Penalize those boards so the beam prefers
+            // placements that keep near-complete lines untouched, preserving
+            // the chance of a clear on the next deal.
+            const preservePenalty = threshold > 0 && clears === 0
+              ? nearLineCount(after, threshold, n) * preserveWeight
+              : 0;
             // Tiny tie-break toward the top-left so equal placements are deterministic
-            const score = bonus + evaluateBoard(after, n) - (r + c) * 0.001;
+            const score = bonus + evaluateBoard(after, n) - preservePenalty - (r + c) * 0.001;
             next.push({
               board: after,
               moves: [...node.moves, { piece, r, c, mask }],

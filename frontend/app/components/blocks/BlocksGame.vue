@@ -26,6 +26,16 @@ const clearing = ref(0n);
 const lastSlot = ref<Map<number, number>>(new Map()); // cell index -> slot, colours of filled cells
 const selected = ref<string[]>([]);
 
+// Streak scoring: a line clear starts/bumps the streak; the streak breaks when
+// STREAK_WINDOW consecutive placements clear nothing. Each clear scores
+// points for the cleared lines plus a streak bonus that grows with the streak.
+const STREAK_WINDOW = 3;
+const LINE_POINTS = 100;
+const STREAK_BONUS = 50;
+const streak = ref(0);
+const movesSinceClear = ref(0);
+const points = ref(0);
+
 const shapeSets = ref<ShapeSets>(JSON.parse(JSON.stringify(SHAPES_BY_GAME)));
 const editingShapes = ref(false);
 const dirty = ref(false);
@@ -240,6 +250,23 @@ function bitsOf(mask: bigint) {
   return out;
 }
 
+function scoreClear(clear: bigint) {
+  const lines = bitsOf(clear).length / size.value;
+  streak.value += 1;
+  movesSinceClear.value = 0;
+  points.value += lines * LINE_POINTS + streak.value * STREAK_BONUS;
+}
+
+function scoreMiss() {
+  if (streak.value > 0) {
+    movesSinceClear.value += 1;
+    if (movesSinceClear.value >= STREAK_WINDOW) {
+      streak.value = 0;
+      movesSinceClear.value = 0;
+    }
+  }
+}
+
 async function animate(moves: Move[]) {
   for (const move of moves) {
     board.value |= move.mask;
@@ -251,9 +278,13 @@ async function animate(moves: Move[]) {
     const clear = clearMask(board.value, size.value);
     if (clear) {
       clearing.value = clear;
+      scoreClear(clear);
       await sleep(STEP_MS);
       board.value = resolveClears(board.value, size.value);
       clearing.value = 0n;
+    }
+    else {
+      scoreMiss();
     }
   }
 }
@@ -263,7 +294,12 @@ async function play() {
   const picked = selected.value.map(id => shapeById.value.get(id)!.cells);
   statusLine.value = "Placing…";
   await sleep(STEP_MS);
-  const plan = planOrder(board.value, picked, size.value);
+  // Keep the streak alive: while a streak is running, plan placements that
+  // avoid touching nearly-full rows/columns unless they finish a line, so a
+  // clear stays reachable on the next deal.
+  const plan = planOrder(board.value, picked, size.value, {
+    preserveThreshold: streak.value > 0 ? Math.ceil(size.value * 5 / 8) : 0,
+  });
   if (plan) {
     await animate(plan);
     statusLine.value = "Select the next shapes";
@@ -296,6 +332,9 @@ function resetBoard() {
   clearing.value = 0n;
   selected.value = [];
   editing.value = false;
+  streak.value = 0;
+  movesSinceClear.value = 0;
+  points.value = 0;
   statusLine.value = "Board cleared";
 }
 
@@ -419,8 +458,10 @@ function cellStyle(bit: number) {
             @click="cellTap(bit - 1)"
           />
         </div>
-        <div class="flex h-7 items-center gap-2 text-xs opacity-70">
+        <div class="flex h-7 items-center gap-3 text-xs opacity-70">
           <span>{{ statusLine }}</span>
+          <span v-if="streak > 0" class="font-bold text-amber-500">×{{ streak }} streak</span>
+          <span v-if="points > 0" class="font-semibold">{{ points }} pts</span>
           <button v-if="editing" class="btn btn-primary btn-xs" @click="doneEditing">
             Done
           </button>
