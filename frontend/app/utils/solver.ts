@@ -1,6 +1,10 @@
 // app/utils/solver.ts
-import type { Shape } from "./shapes.ts";
-import { cellBit, shapeDims } from "./shapes.ts";
+import type { Shape } from "./shapes";
+import { cellBit, shapeDims } from "./shapes";
+
+// Test harness note: node --experimental-strip-types resolves extensionless
+// imports against tsconfig paths; app/utils shapes + solver live in the same
+// dir so relative resolution works without allowImportingTsExtensions.
 
 export const BOARD_SIZE = 8;
 const ROW_MASK

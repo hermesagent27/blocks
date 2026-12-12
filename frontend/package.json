@@ -3,6 +3,8 @@
   "type": "module",
   "private": true,
   "scripts": {
+    "test:solver": "tsx --test scripts/test-solver.mts",
+    "test:vision": "tsx scripts/test-vision-fixtures.mts",
     "build": "nuxt build",
     "dev": "nuxt dev",
     "generate": "nuxt generate",
@@ -34,6 +36,7 @@
     "eslint-plugin-format": "^1.2.0",
     "husky": "^9.1.7",
     "lint-staged": "^16.2.7",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   },
   "lint-staged": {

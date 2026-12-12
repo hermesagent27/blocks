@@ -1,8 +1,8 @@
 // scripts/test-solver.mts — node --experimental-strip-types --test scripts/test-solver.mts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BOARD_SIZE, legalPlacements, moveCells, planOrder, resolveClears } from "../app/utils/solver.ts";
 import { cellBit, normalize, shapeKey } from "../app/utils/shapes.ts";
+import { BOARD_SIZE, legalPlacements, moveCells, planOrder, resolveClears } from "../app/utils/solver.ts";
 
 const I3 = [[0, 0], [1, 0], [2, 0]] as [number, number][];
 const L3 = [[0, 0], [1, 0], [1, 1]] as [number, number][];
