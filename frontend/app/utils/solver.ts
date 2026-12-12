@@ -1,5 +1,6 @@
 // app/utils/solver.ts
 import type { Shape } from "./shapes";
+
 import { cellBit, shapeDims } from "./shapes";
 
 // Test harness note: node --experimental-strip-types resolves extensionless
@@ -27,7 +28,8 @@ export function legalPlacements(board: bigint, pieces: Shape[]): Placement[][] {
       for (let c = 0; c + w <= BOARD_SIZE; c++) {
         let mask = 0n;
         for (const [dr, dc] of shape) mask |= cellBit(r + dr, c + dc);
-        if ((board & mask) === 0n) out.push({ piece, mask, anchors: [r, c] });
+        if ((board & mask) === 0n)
+          out.push({ piece, mask, anchors: [r, c] });
       }
     }
     return out;
@@ -46,7 +48,10 @@ export function resolveClears(board: bigint): bigint {
   for (let c = 0; c < BOARD_SIZE; c++) {
     let full = true;
     for (let r = 0; r < BOARD_SIZE; r++) {
-      if (((board >> BigInt(r * BOARD_SIZE + c)) & 1n) === 0n) { full = false; break; }
+      if (((board >> BigInt(r * BOARD_SIZE + c)) & 1n) === 0n) {
+        full = false;
+        break;
+      }
     }
     if (full) {
       for (let r = 0; r < BOARD_SIZE; r++) clear |= cellBit(r, c);
@@ -57,7 +62,10 @@ export function resolveClears(board: bigint): bigint {
 
 function popcount(b: bigint): number {
   let n = 0;
-  while (b) { n += Number(b & 1n); b >>= 1n; }
+  while (b) {
+    n += Number(b & 1n);
+    b >>= 1n;
+  }
   return n;
 }
 
@@ -69,7 +77,8 @@ type Node = { board: bigint; moves: Move[]; score: number };
  * lines immediately, then leaves space for the remaining pieces.
  */
 export function planOrder(board: bigint, pieces: Shape[]): Move[] | null {
-  if (!pieces.length) return [];
+  if (!pieces.length)
+    return [];
   let frontier: Node[] = [{ board, moves: [], score: 0 }];
   const WIDTH = 64;
   for (let depth = 0; depth < pieces.length; depth++) {
@@ -83,7 +92,8 @@ export function planOrder(board: bigint, pieces: Shape[]): Move[] | null {
           for (let c = 0; c + w <= BOARD_SIZE; c++) {
             let mask = 0n;
             for (const [dr, dc] of remaining[i]!) mask |= cellBit(r + dr, c + dc);
-            if ((node.board & mask) !== 0n) continue;
+            if ((node.board & mask) !== 0n)
+              continue;
             const placed = node.board | mask;
             const after = resolveClears(placed);
             const clears = popcount(placed) - popcount(after);
@@ -97,7 +107,8 @@ export function planOrder(board: bigint, pieces: Shape[]): Move[] | null {
         }
       }
     }
-    if (!next.length) return null;
+    if (!next.length)
+      return null;
     next.sort((a, b) => b.score - a.score);
     frontier = next.slice(0, WIDTH);
   }
@@ -108,7 +119,8 @@ export function planOrder(board: bigint, pieces: Shape[]): Move[] | null {
 export function moveCells(move: Move): [number, number][] {
   const out: [number, number][] = [];
   for (let bit = 0n; bit < 64n; bit++) {
-    if ((move.mask >> bit) & 1n) out.push([Number(bit / 8n), Number(bit % 8n)]);
+    if ((move.mask >> bit) & 1n)
+      out.push([Number(bit / 8n), Number(bit % 8n)]);
   }
   return out;
 }

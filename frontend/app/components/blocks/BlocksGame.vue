@@ -48,10 +48,6 @@ async function refresh() {
   statusLine.value = "Scanning…";
   try {
     const result = await scan(frame);
-    if (!result) {
-      statusLine.value = "Board not visible";
-      return;
-    }
     const shapes = result.pieceShapes;
     if (!shapes.length) {
       statusLine.value = "No shapes found";
@@ -123,14 +119,20 @@ onMounted(() => {
     </div>
 
     <div class="mx-auto h-32 w-48 overflow-hidden rounded">
-      <video ref="videoEl"
-             class="size-full object-cover"
-             playsinline
-             muted />
+      <video
+        ref="videoEl"
+        class="size-full object-cover"
+        playsinline
+        muted
+      />
       <canvas ref="canvasEl" class="hidden" />
     </div>
 
-    <p v-if="cameraError" class="px-3 text-sm text-error">{{ cameraError }}</p>
-    <p v-if="visionError" class="px-3 text-sm text-error">{{ visionError }}</p>
+    <p v-if="cameraError" class="px-3 text-sm text-error">
+      {{ cameraError }}
+    </p>
+    <p v-if="visionError" class="px-3 text-sm text-error">
+      {{ visionError }}
+    </p>
   </div>
 </template>

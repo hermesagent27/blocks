@@ -1,6 +1,7 @@
 {
   "name": "blocks",
   "type": "module",
+  "version": "0.3.0",
   "private": true,
   "scripts": {
     "test:solver": "tsx --test scripts/test-solver.mts",
@@ -41,6 +42,5 @@
   },
   "lint-staged": {
     "*": "npm run lint"
-  },
-  "version": "0.2.0"
+  }
 }

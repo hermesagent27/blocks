@@ -1,7 +1,8 @@
+import assert from "node:assert/strict";
 // scripts/test-solver.mts — node --experimental-strip-types --test scripts/test-solver.mts
 import { test } from "node:test";
-import assert from "node:assert/strict";
-import { cellBit, normalize, shapeKey } from "../app/utils/shapes.ts";
+
+import { cellBit, shapeKey } from "../app/utils/shapes.ts";
 import { BOARD_SIZE, legalPlacements, moveCells, planOrder, resolveClears } from "../app/utils/solver.ts";
 
 const I3 = [[0, 0], [1, 0], [2, 0]] as [number, number][];
@@ -54,8 +55,7 @@ test("planOrder returns null when nothing fits", () => {
 });
 
 test("moveCells expands the mask", () => {
-  assert.deepEqual(moveCells({ piece: 0, r: 0, c: 0, mask: cellBit(0, 0) | cellBit(2, 3) }),
-    [[0, 0], [2, 3]]);
+  assert.deepEqual(moveCells({ piece: 0, r: 0, c: 0, mask: cellBit(0, 0) | cellBit(2, 3) }), [[0, 0], [2, 3]]);
 });
 
 test("shapeKey normalizes translation", () => {
@@ -70,9 +70,19 @@ test("maskToShape snaps a blob to its cell grid", async () => {
   const w = 40;
   const mask = new Uint8Array(w * w);
   const fill = (x0: number, y0: number) => {
-    for (let y = y0; y < y0 + 10; y++) for (let x = x0; x < x0 + 10; x++) mask[y * w + x] = 1;
+    for (let y = y0; y < y0 + 10; y++) {
+      for (let x = x0; x < x0 + 10; x++) mask[y * w + x] = 1;
+    }
   };
-  fill(5, 5); fill(5, 15); fill(15, 15);
+  fill(5, 5);
+  fill(5, 15);
+  fill(15, 15);
   const cells = maskToShape(mask, w, { x: 5, y: 5, w: 20, h: 20 }, 10);
   assert.equal(shapeKey(cells), shapeKey(L3));
+});
+
+test("estimateCell finds the cell size when no piece is one cell thick", async () => {
+  const { estimateCell } = await import("../app/utils/detect.ts");
+  const boxes = [{ x: 0, y: 0, w: 80, h: 80 }, { x: 0, y: 0, w: 52, h: 53 }, { x: 0, y: 0, w: 80, h: 80 }];
+  assert.ok(Math.abs(estimateCell(boxes) - 26.5) < 1);
 });

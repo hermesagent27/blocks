@@ -47,15 +47,24 @@ export function patchStats(
   y0: number,
   radius: number,
 ): { r: number; g: number; b: number; s: number; v: number } {
-  let sr = 0; let sg = 0; let sb = 0; let n = 0;
+  let sr = 0;
+  let sg = 0;
+  let sb = 0;
+  let n = 0;
   for (let y = Math.max(0, Math.floor(y0 - radius)); y <= Math.min(Math.ceil(y0 + radius) - 1, height(data, width) - 1); y++) {
     for (let x = Math.max(0, Math.floor(x0 - radius)); x <= Math.min(Math.ceil(x0 + radius) - 1, width - 1); x++) {
       const i = (y * width + x) * 4;
-      sr += data[i]!; sg += data[i + 1]!; sb += data[i + 2]!; n++;
+      sr += data[i]!;
+      sg += data[i + 1]!;
+      sb += data[i + 2]!;
+      n++;
     }
   }
-  const r = sr / n; const g = sg / n; const b = sb / n;
-  const mx = Math.max(r, g, b); const mn = Math.min(r, g, b);
+  const r = sr / n;
+  const g = sg / n;
+  const b = sb / n;
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
   const v = mx / 255;
   const s = mx ? (mx - mn) / mx : 0;
   return { r, g, b, s, v };
@@ -74,7 +83,7 @@ export function classifyCells(sat: number[][], val: number[][]): boolean[][] {
   const emptyS = flatS.slice(0, 16); // lowest-saturation quartile is surely empty
   const base = emptyS.reduce((a, b) => a + b, 0) / emptyS.length;
   const threshold = Math.max(base + 0.18, 0.24);
-  return sat.map((row, r) => row.map((s, c) => {
+  return sat.map(row => row.map((s, c) => {
     void val; // brightness unused so far; pieces and empty cells both span dark-to-light
     return s >= threshold || s - 0.07 >= med(row, c, sat);
   }));
@@ -82,7 +91,8 @@ export function classifyCells(sat: number[][], val: number[][]): boolean[][] {
 function med(row: number[], c: number, sat: number[][]): number {
   // median of the row keeps a single dark-empty cell from skewing everything
   const s = [...row].sort((a, b) => a - b);
-  void c; void sat;
+  void c;
+  void sat;
   return s[Math.floor(s.length / 2)]!;
 }
 
@@ -96,19 +106,26 @@ export function groupTray(mask: boolean[][], w: number, h: number): TrayPiece[] 
   const seen = new Uint8Array(w * h);
   const pieces: TrayPiece[] = [];
   for (let start = 0; start < w * h; start++) {
-    if (!mask[Math.floor(start / w)]![start % w] || seen[start]) continue;
+    if (!mask[Math.floor(start / w)]![start % w] || seen[start])
+      continue;
     const queue = [start];
     seen[start] = 1;
     const cells: Point[] = [];
     while (queue.length) {
       const i = queue.pop()!;
-      const y = Math.floor(i / w); const x = i % w;
+      const y = Math.floor(i / w);
+      const x = i % w;
       cells.push({ x, y });
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const nx = x + dx; const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h)
+          continue;
         const ni = ny * w + nx;
-        if (!seen[ni] && mask[ny]![nx]) { seen[ni] = 1; queue.push(ni); }
+        if (!seen[ni] && mask[ny]![nx]) {
+          seen[ni] = 1;
+          queue.push(ni);
+        }
       }
     }
     pieces.push({ points: cells, size: cells.length });
@@ -132,8 +149,25 @@ export function maskToShape(mask: Uint8Array, width: number, box: Box, cell: num
     for (let c = 0; c < cols; c++) {
       const x = Math.min(Math.floor(box.x + (c + 0.5) * cw), width - 1);
       const y = Math.floor(box.y + (r + 0.5) * ch);
-      if (mask[y * width + x]) cells.push([r, c]);
+      if (mask[y * width + x])
+        cells.push([r, c]);
     }
   }
   return cells;
+}
+
+/**
+ * Largest cell size for which every box side is a whole number (1-5) of
+ * cells. Tray cells are all one size, so this recovers it even when no piece
+ * is a single cell thick.
+ */
+export function estimateCell(boxes: Box[], tolerance = 0.12, maxCells = 5): number {
+  const dims = boxes.flatMap(b => [b.w, b.h]);
+  const candidates = dims.flatMap(d => Array.from({ length: maxCells }, (_, i) => d / (i + 1)));
+  const fits = (c: number) => dims.every((d) => {
+    const n = Math.round(d / c);
+    return n >= 1 && n <= maxCells && Math.abs(d - n * c) <= tolerance * c;
+  });
+  const ok = candidates.filter(fits);
+  return ok.length ? Math.max(...ok) : Math.min(...dims);
 }
