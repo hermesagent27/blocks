@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 // Run: npm run test:vision [-- file.png ...]
 // Feeds game images through the tray scan and prints the shapes it reads.
 import { readFile } from "node:fs/promises";
