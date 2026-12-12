@@ -115,3 +115,25 @@ export function groupTray(mask: boolean[][], w: number, h: number): TrayPiece[] 
   }
   return pieces.filter(p => p.size >= 3);
 }
+
+export type Box = { x: number; y: number; w: number; h: number };
+
+/**
+ * Snap a tray blob to a cell grid: sample the binary mask at each cell center
+ * inside `box` and return the filled cells as a normalized shape.
+ */
+export function maskToShape(mask: Uint8Array, width: number, box: Box, cell: number): [number, number][] {
+  const cols = Math.max(1, Math.round(box.w / cell));
+  const rows = Math.max(1, Math.round(box.h / cell));
+  const cw = box.w / cols;
+  const ch = box.h / rows;
+  const cells: [number, number][] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = Math.min(Math.floor(box.x + (c + 0.5) * cw), width - 1);
+      const y = Math.floor(box.y + (r + 0.5) * ch);
+      if (mask[y * width + x]) cells.push([r, c]);
+    }
+  }
+  return cells;
+}

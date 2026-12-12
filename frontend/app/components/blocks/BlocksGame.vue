@@ -1,151 +1,133 @@
 <script setup lang="ts">
-import type { Point } from "~/utils/detect";
-import type { Shape } from "~/utils/shapes";
 import type { Move } from "~/utils/solver";
-import { planOrder } from "~/utils/solver";
+
 import { cellBit } from "~/utils/shapes";
-import { projectBoardPoint } from "~/utils/boardGeometry";
+import { BOARD_SIZE, planOrder, resolveClears } from "~/utils/solver";
 
 const { videoEl, canvasEl, ready: cameraReady, error: cameraError, start: startCamera, captureFrame } = useCamera();
 const { warmup, scan, error: visionError } = useVision();
 
-const stageEl = ref<HTMLElement | null>(null);
-const snapshotEl = ref<HTMLCanvasElement | null>(null);
-const statusLine = ref("Starting…");
-const scanning = ref(false);
-const corners = ref<Point[] | null>(null);
-const occupancy = ref<boolean[][] | null>(null);
-const pieces = ref<Shape[]>([]);
-const moves = ref<Move[]>([]);
-const frozen = ref<{ width: number; height: number } | null>(null);
-const lastSignature = ref("");
-
-let scanTimer: ReturnType<typeof setInterval> | null = null;
-let working = false;
-let pending: HTMLCanvasElement | null = null;
-
+const { appVersion } = useRuntimeConfig().public;
+const ANIMATION_MS = 300;
 const COLORS = ["#ef4444", "#facc15", "#16a34a"];
 
-function boardMask(occ: boolean[][]): bigint {
-  let b = 0n;
-  occ.forEach((row, r) => row.forEach((f, c) => { if (f) b |= cellBit(r, c); }));
-  return b;
+// The virtual board starts empty and only evolves from the moves we play on it.
+const board = ref(0n);
+const placed = ref<Map<number, number>>(new Map()); // cell index -> move index (just-played highlight)
+const statusLine = ref("Point the camera at the tray, then tap Refresh");
+const busy = ref(false);
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+async function animate(moves: Move[]) {
+  const step = ANIMATION_MS / moves.length;
+  placed.value = new Map();
+  for (const [i, move] of moves.entries()) {
+    board.value |= move.mask;
+    const next = new Map(placed.value);
+    for (let bit = 0; bit < BOARD_SIZE * BOARD_SIZE; bit++) {
+      if ((move.mask >> BigInt(bit)) & 1n)
+        next.set(bit, i);
+    }
+    placed.value = next;
+    await sleep(step / 2);
+    board.value = resolveClears(board.value);
+    await sleep(step / 2);
+  }
 }
 
-function signatureOf(occ: boolean[][], pcs: Shape[]): string {
-  return occ.flat().map(f => f ? "1" : "0").join("") + "|" + pcs.map(p => p.length).join(",");
-}
-
-async function processFrame(frame: HTMLCanvasElement) {
-  const result = await scan(frame);
-  if (!result) {
-    if (!frozen.value) { corners.value = null; occupancy.value = null; statusLine.value = "Board not visible"; }
+async function refresh() {
+  if (busy.value)
+    return;
+  const frame = cameraReady.value ? captureFrame() : null;
+  if (!frame) {
+    statusLine.value = "Camera not ready";
     return;
   }
-  const occ = result.filled;
-  const pcs = result.pieceShapes ?? [];
-  const sig = signatureOf(occ, pcs);
-  corners.value = result.corners;
-  occupancy.value = occ;
-  pieces.value = pcs;
-  if (sig === lastSignature.value) return; // zero-touch: only re-solve on change
-  lastSignature.value = sig;
-  const plan = planOrder(boardMask(occ), pcs);
-  moves.value = plan ?? [];
-  statusLine.value = plan
-    ? plan.length ? `Play ${plan.length} piece${plan.length > 1 ? "s" : ""}` : "Nothing to play"
-    : "No fitting placement — waiting for board to change";
-  // Freeze the snapshot the moment we have a solvable board.
-  const canvas = snapshotEl.value;
-  if (canvas && plan?.length) {
-    canvas.width = frame.width; canvas.height = frame.height;
-    canvas.getContext("2d")!.drawImage(frame, 0, 0);
-    frozen.value = { width: frame.width, height: frame.height };
-  }
-}
-
-function captureSnapshot() {
-  if (!cameraReady.value || working) return;
-  const source = captureFrame();
-  if (!source) return;
-  pending = source;
-  working = true;
-  void processFrame(pending).finally(() => { working = false; });
-}
-
-function startScanning() {
-  if (scanTimer) return;
-  scanning.value = true;
-  scanTimer = setInterval(captureSnapshot, 400);
+  busy.value = true;
   statusLine.value = "Scanning…";
+  try {
+    const result = await scan(frame);
+    if (!result) {
+      statusLine.value = "Board not visible";
+      return;
+    }
+    const shapes = result.pieceShapes;
+    if (!shapes.length) {
+      statusLine.value = "No shapes found";
+      return;
+    }
+    const plan = planOrder(board.value, shapes);
+    if (!plan) {
+      statusLine.value = "No fitting placement";
+      return;
+    }
+    statusLine.value = `Played ${plan.length} piece${plan.length > 1 ? "s" : ""} — sync your board, then Refresh`;
+    await animate(plan);
+  }
+  finally { busy.value = false; }
+}
+
+function resetBoard() {
+  board.value = 0n;
+  placed.value = new Map();
+  statusLine.value = "Board cleared";
+}
+
+function cellState(r: number, c: number) {
+  const bit = r * BOARD_SIZE + c;
+  const filled = (board.value & cellBit(r, c)) !== 0n;
+  const move = placed.value.get(bit);
+  return { filled, move };
 }
 
 onMounted(() => {
   void warmup();
-  void startCamera().then(() => startScanning());
+  void startCamera();
 });
-
-onUnmounted(() => {
-  if (scanTimer) clearInterval(scanTimer);
-});
-
-function highlightCells(move: Move): { x: number; y: number }[] {
-  if (!corners.value) return [];
-  const pts: { x: number; y: number }[] = [];
-  for (let bit = 0n; bit < 64n; bit++) {
-    if ((move.mask >> bit) & 1n) {
-      const r = Number(bit / 8n), c = Number(bit % 8n);
-      pts.push(projectBoardPoint(corners.value, (c + 0.5) / 8, (r + 0.5) / 8));
-    }
-  }
-  return pts;
-}
-
-const stageTransform = ref("");
-watch([corners, frozen], () => {
-  if (!corners.value || !stageEl.value) { stageTransform.value = ""; return; }
-  const el = stageEl.value;
-  const xs = corners.value.map(p => p.x);
-  const ys = corners.value.map(p => p.y);
-  const boxW = Math.max(...xs) - Math.min(...xs);
-  const boxH = Math.max(...ys) - Math.min(...ys);
-  const scaleZ = Math.min(el.clientWidth / boxW, el.clientHeight / boxH) * 0.92;
-  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
-  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
-  stageTransform.value = `translate(${el.clientWidth / 2}px, ${el.clientHeight / 2}px) scale(${scaleZ}) translate(${-cx}px, ${-cy}px)`;
-}, { deep: true });
 </script>
 
 <template>
   <div class="min-h-dvh bg-base-300 text-base-content">
     <header class="flex items-center justify-between px-3 py-2">
-      <h1 class="text-lg font-black">blocks</h1>
+      <h1 class="text-lg font-black">
+        blocks <span class="text-xs font-normal opacity-60">v{{ appVersion }}</span>
+      </h1>
       <span class="text-xs opacity-60">{{ statusLine }}</span>
     </header>
 
-    <div ref="stageEl" class="relative h-[70dvh] overflow-hidden">
-      <video ref="videoEl" class="absolute inset-0 size-full object-contain" playsinline muted :class="{ invisible: frozen }" />
+    <div class="mx-auto grid aspect-square w-[min(92vw,60dvh)] grid-cols-8 gap-0.5 rounded bg-base-100 p-1">
+      <template v-for="r in BOARD_SIZE" :key="r">
+        <div
+          v-for="c in BOARD_SIZE"
+          :key="c"
+          class="flex items-center justify-center rounded-sm text-xs font-black text-white transition-colors"
+          :class="cellState(r - 1, c - 1).filled ? 'bg-primary' : 'bg-base-300'"
+          :style="cellState(r - 1, c - 1).move !== undefined && cellState(r - 1, c - 1).filled
+            ? { backgroundColor: COLORS[cellState(r - 1, c - 1).move! % COLORS.length] } : undefined"
+        >
+          <template v-if="cellState(r - 1, c - 1).move !== undefined && cellState(r - 1, c - 1).filled">
+            {{ cellState(r - 1, c - 1).move! + 1 }}
+          </template>
+        </div>
+      </template>
+    </div>
+
+    <div class="flex items-center justify-center gap-2 px-3 py-3">
+      <button class="btn btn-primary" :disabled="busy || !cameraReady" @click="refresh">
+        Refresh
+      </button>
+      <button class="btn btn-ghost" :disabled="busy" @click="resetBoard">
+        Reset
+      </button>
+    </div>
+
+    <div class="mx-auto h-32 w-48 overflow-hidden rounded">
+      <video ref="videoEl"
+             class="size-full object-cover"
+             playsinline
+             muted />
       <canvas ref="canvasEl" class="hidden" />
-      <canvas v-if="frozen" ref="snapshotEl" class="absolute inset-0 size-full object-contain" />
-      <svg v-if="corners && frozen" class="absolute inset-0 size-full" :viewBox="`0 0 ${frozen.width} ${frozen.height}`" preserveAspectRatio="xMidYMid meet">
-        <g v-for="(move, i) in moves" :key="i">
-          <circle
-            v-for="(p, j) in highlightCells(move)"
-            :key="j"
-            :cx="p.x" :cy="p.y" r="26"
-            :fill="COLORS[i % COLORS.length]"
-            fill-opacity="0.55"
-            stroke="#ffffff" stroke-width="3"
-          />
-          <text
-            v-if="highlightCells(move).length"
-            :x="highlightCells(move)[0]!.x" :y="highlightCells(move)[0]!.y"
-            text-anchor="middle" dominant-baseline="central"
-            font-size="48" font-weight="900" fill="#ffffff"
-            stroke="#000" stroke-width="6" paint-order="stroke"
-          >{{ i + 1 }}</text>
-        </g>
-      </svg>
     </div>
 
     <p v-if="cameraError" class="px-3 text-sm text-error">{{ cameraError }}</p>
