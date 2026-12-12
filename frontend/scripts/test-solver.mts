@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { cellBit, shapeKey } from "../app/utils/shapes.ts";
-import { BOARD_SIZE, legalPlacements, moveCells, planOrder, resolveClears } from "../app/utils/solver.ts";
+import { BOARD_SIZE, evaluateBoard, legalPlacements, moveCells, planOrder, resolveClears } from "../app/utils/solver.ts";
 
 const I3 = [[0, 0], [1, 0], [2, 0]] as [number, number][];
 const L3 = [[0, 0], [1, 0], [1, 1]] as [number, number][];
@@ -69,6 +69,20 @@ test("clears respect board size", () => {
   let b = 0n;
   for (const [r, c] of row) b |= cellBit(r, c, 6);
   assert.equal(resolveClears(b, 6), 0n);
+});
+
+test("planOrder keeps free space together on an empty board", () => {
+  const order = planOrder(0n, [SQ2]);
+  assert.ok(order);
+  const { r, c } = order![0]!;
+  // hugs a corner rather than sitting in the middle
+  assert.ok((r === 0 || r === 6) && (c === 0 || c === 6));
+});
+
+test("evaluateBoard prefers a compact layout over a scattered one", () => {
+  const corner = boardWith([[0, 0], [0, 1], [1, 0], [1, 1]]);
+  const middle = boardWith([[3, 3], [3, 4], [4, 3], [4, 4]]);
+  assert.ok(evaluateBoard(corner) > evaluateBoard(middle));
 });
 
 test("triumph shape library", async () => {

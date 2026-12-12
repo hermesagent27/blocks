@@ -73,17 +73,85 @@ function popcount(b: bigint): number {
   return n;
 }
 
-type Node = { board: bigint; moves: Move[]; score: number };
+type Node = { board: bigint; moves: Move[]; bonus: number; score: number };
+
+/**
+ * Heuristic quality of a board (higher is better). Favors one large contiguous
+ * free region, few tiny pockets, a short free/occupied boundary (pieces hug
+ * walls and each other), and rows/columns that are close to completion.
+ */
+export function evaluateBoard(board: bigint, n = BOARD_SIZE): number {
+  const free: boolean[] = [];
+  for (let i = 0; i < n * n; i++) free.push(((board >> BigInt(i)) & 1n) === 0n);
+  const seen: boolean[] = Array.from({ length: n * n }, () => false);
+  let largest = 0;
+  let score = 0;
+  let boundary = 0;
+  for (let i = 0; i < n * n; i++) {
+    if (!free[i])
+      continue;
+    const r = Math.floor(i / n);
+    const c = i % n;
+    if (r + 1 < n && !free[i + n])
+      boundary++;
+    if (c + 1 < n && !free[i + 1])
+      boundary++;
+    if (r > 0 && !free[i - n])
+      boundary++;
+    if (c > 0 && !free[i - 1])
+      boundary++;
+    if (seen[i])
+      continue;
+    let size = 0;
+    const stack = [i];
+    seen[i] = true;
+    while (stack.length) {
+      const cur = stack.pop()!;
+      size++;
+      const cr = Math.floor(cur / n);
+      const cc = cur % n;
+      const nbrs = [
+        cr > 0 ? cur - n : -1,
+        cr + 1 < n ? cur + n : -1,
+        cc > 0 ? cur - 1 : -1,
+        cc + 1 < n ? cur + 1 : -1,
+      ];
+      for (const nb of nbrs) {
+        if (nb >= 0 && free[nb] && !seen[nb]) {
+          seen[nb] = true;
+          stack.push(nb);
+        }
+      }
+    }
+    largest = Math.max(largest, size);
+    score -= 4;
+    if (size < 4)
+      score -= (4 - size) * 6;
+  }
+  score += largest * 1.5 - boundary * 1.2;
+  for (let k = 0; k < n; k++) {
+    let rowOcc = 0;
+    let colOcc = 0;
+    for (let j = 0; j < n; j++) {
+      if (!free[k * n + j])
+        rowOcc++;
+      if (!free[j * n + k])
+        colOcc++;
+    }
+    score += (rowOcc * rowOcc + colOcc * colOcc) * 0.1;
+  }
+  return score;
+}
 
 /**
  * Pick an order to play `pieces` on `board` maximising line clears.
  * Beam search (width 64) over piece placements. Prefers moves that clear
- * lines immediately, then leaves space for the remaining pieces.
+ * lines, then boards that keep free space contiguous (see evaluateBoard).
  */
 export function planOrder(board: bigint, pieces: Shape[], n = BOARD_SIZE): Move[] | null {
   if (!pieces.length)
     return [];
-  let frontier: Node[] = [{ board, moves: [], score: 0 }];
+  let frontier: Node[] = [{ board, moves: [], bonus: 0, score: 0 }];
   const WIDTH = 64;
   for (let depth = 0; depth < pieces.length; depth++) {
     const next: Node[] = [];
@@ -101,12 +169,13 @@ export function planOrder(board: bigint, pieces: Shape[], n = BOARD_SIZE): Move[
             const placed = node.board | mask;
             const after = resolveClears(placed, n);
             const clears = popcount(placed) - popcount(after);
-            // Tiny bias toward the bottom rows, weighted so lower shapes are played first
-            const bottomBias = (r + h - 1) * (pieces.length - depth) * 0.01;
-            const score = node.score + clears * 100 + (n * n - popcount(after)) + bottomBias;
+            const bonus = node.bonus + clears * 100;
+            // Tiny tie-break toward the top-left so equal placements are deterministic
+            const score = bonus + evaluateBoard(after, n) - (r + c) * 0.001;
             next.push({
               board: after,
               moves: [...node.moves, { piece, r, c, mask }],
+              bonus,
               score,
             });
           }
