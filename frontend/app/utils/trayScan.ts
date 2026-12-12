@@ -5,6 +5,7 @@ import type { Shape } from "./shapes";
 import { estimateCell, maskToShape } from "./detect";
 import { normalize } from "./shapes";
 
+const TRAY_SIZE = 3;
 type Box = { x: number; y: number; w: number; h: number };
 export type TrayPiece = { shape: Shape; color: string };
 
@@ -102,8 +103,9 @@ export function detectTrayPieces(cv: any, src: any, deskewed = false): TrayPiece
     }
 
     // The tray is the lowest band of blobs; board tiles sit well above it.
-    const lowest = Math.max(...blobs.map(b => b.box.y + b.box.h / 2));
-    const tray = blobs.filter(b => lowest - (b.box.y + b.box.h / 2) < H * 0.06);
+    // The game always deals exactly 3 pieces (fewer once played), the lowest blobs on screen.
+    const cyOf = (b: { box: Box }) => b.box.y + b.box.h / 2;
+    const tray = [...blobs].sort((a, b) => cyOf(b) - cyOf(a)).slice(0, TRAY_SIZE);
 
     // A tilted camera skews the cell grid; level the frame once, then rescan.
     if (!deskewed) {
