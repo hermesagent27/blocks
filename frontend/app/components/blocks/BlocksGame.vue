@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type { GameId } from "~/utils/games";
+import type { GameId, ShapeDef } from "~/utils/games";
 import type { Move } from "~/utils/solver";
 
 import { BOARD_SIZES, DEFAULT_BOARD_SIZE, GAMES, PIECE_COUNTS, SHAPES_BY_GAME } from "~/utils/games";
+import { normalize } from "~/utils/shapes";
 import { clearMask, planOrder, resolveClears } from "~/utils/solver";
 
 const { appVersion } = useRuntimeConfig().public;
@@ -23,16 +24,88 @@ const clearing = ref(0n);
 const lastSlot = ref<Map<number, number>>(new Map()); // cell index -> slot, colours of filled cells
 const selected = ref<string[]>([]);
 
-const shapes = computed(() => SHAPES_BY_GAME[game.value]);
+const STORAGE_KEY = "blocks.shapes";
+const shapeSets = ref<Record<GameId, ShapeDef[]>>(JSON.parse(JSON.stringify(SHAPES_BY_GAME)));
+const editingShapes = ref(false);
+const draft = ref<{ id: string | null; cells: string[] } | null>(null);
+const EDITOR_SIZE = 5;
+
+onMounted(() => {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved)
+      shapeSets.value = { ...shapeSets.value, ...JSON.parse(saved) };
+  }
+  catch {}
+});
+
+watch(shapeSets, (value) => {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+}, { deep: true });
+
+const shapes = computed(() => shapeSets.value[game.value]);
 const shapeById = computed(() => new Map(shapes.value.map(s => [s.id, s])));
 const full = computed(() => selected.value.length >= pieceCount.value);
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const counts = (id: string) => selected.value.filter(s => s === id).length;
 
+function startShapeEdit() {
+  menuOpen.value = false;
+  if (busy.value)
+    return;
+  selected.value = [];
+  editing.value = false;
+  editingShapes.value = true;
+  statusLine.value = "Tap a shape to edit it, or add a new one";
+}
+
+function doneShapeEdit() {
+  editingShapes.value = false;
+  draft.value = null;
+  statusLine.value = "Select the shapes you were dealt";
+}
+
+function openDraft(shape?: ShapeDef) {
+  draft.value = {
+    id: shape?.id ?? null,
+    cells: shape ? shape.cells.map(([r, c]) => `${r},${c}`) : [],
+  };
+}
+
+function toggleDraftCell(r: number, c: number) {
+  if (!draft.value)
+    return;
+  const key = `${r},${c}`;
+  draft.value.cells = draft.value.cells.includes(key)
+    ? draft.value.cells.filter(k => k !== key)
+    : [...draft.value.cells, key];
+}
+
+function saveDraft() {
+  if (!draft.value || !draft.value.cells.length)
+    return;
+  const cells = normalize(draft.value.cells.map(k => k.split(",").map(Number) as [number, number]));
+  const list = shapeSets.value[game.value];
+  const i = list.findIndex(s => s.id === draft.value!.id);
+  if (i >= 0)
+    list[i] = { ...list[i]!, cells };
+  else
+    list.push({ id: `custom-${Date.now()}`, label: "Custom", cells });
+  draft.value = null;
+}
+
+function deleteShape(id: string) {
+  shapeSets.value[game.value] = shapes.value.filter(s => s.id !== id);
+}
+
 function add(id: string) {
   if (busy.value || editing.value)
     return;
+  if (editingShapes.value) {
+    openDraft(shapeById.value.get(id));
+    return;
+  }
   if (!full.value)
     selected.value = [...selected.value, id];
   else if (counts(id))
@@ -169,6 +242,14 @@ function cellStyle(bit: number) {
               <option v-for="g in GAMES" :key="g.id" :value="g.id">{{ g.label }}</option>
             </select>
           </label>
+          <button
+            type="button"
+            class="-mt-2 block text-xs text-blue-500"
+            :disabled="busy"
+            @click="startShapeEdit"
+          >
+            edit shapes
+          </button>
           <label class="block">
             <span class="text-xs opacity-70">Board size</span>
             <select v-model.number="size" class="select select-sm w-full">
@@ -225,16 +306,63 @@ function cellStyle(bit: number) {
 
     <section class="flex h-1/2 flex-col bg-base-200">
       <div class="min-h-0 flex-1 overflow-y-auto p-3">
+        <div v-if="editingShapes" class="mx-auto mb-3 flex max-w-md items-center justify-between">
+          <span class="text-sm font-bold">Editing shapes</span>
+          <div class="flex gap-2">
+            <button class="btn btn-sm" @click="openDraft()">
+              Add shape
+            </button>
+            <button class="btn btn-primary btn-sm" @click="doneShapeEdit">
+              Done
+            </button>
+          </div>
+        </div>
+
+        <div v-if="draft" class="mx-auto mb-3 max-w-md space-y-2 rounded-box bg-base-100 p-3">
+          <div
+            class="mx-auto grid w-40 gap-0.5"
+            :style="{ gridTemplateColumns: `repeat(${EDITOR_SIZE}, minmax(0, 1fr))` }"
+          >
+            <template v-for="r in EDITOR_SIZE" :key="r">
+              <button
+                v-for="c in EDITOR_SIZE"
+                :key="c"
+                type="button"
+                class="aspect-square rounded-sm"
+                :class="draft.cells.includes(`${r - 1},${c - 1}`) ? 'bg-primary' : 'bg-base-300'"
+                @click="toggleDraftCell(r - 1, c - 1)"
+              />
+            </template>
+          </div>
+          <div class="flex justify-center gap-2">
+            <button class="btn btn-primary btn-sm" :disabled="!draft.cells.length" @click="saveDraft">
+              Save
+            </button>
+            <button class="btn btn-sm" @click="draft = null">
+              Cancel
+            </button>
+          </div>
+        </div>
+
         <div class="mx-auto grid max-w-md grid-cols-4 gap-3">
-          <BlocksShapeButton
-            v-for="s in shapes"
-            :key="s.id"
-            :cells="s.cells"
-            :count="counts(s.id)"
-            :disabled="busy || editing"
-            @add="add(s.id)"
-            @remove="remove(s.id)"
-          />
+          <div v-for="s in shapes" :key="s.id" class="relative">
+            <BlocksShapeButton
+              :cells="s.cells"
+              :count="counts(s.id)"
+              :disabled="busy || editing"
+              @add="add(s.id)"
+              @remove="remove(s.id)"
+            />
+            <button
+              v-if="editingShapes"
+              type="button"
+              class="badge badge-error absolute -left-1 -top-1 z-10 cursor-pointer font-bold"
+              aria-label="Delete shape"
+              @click="deleteShape(s.id)"
+            >
+              &times;
+            </button>
+          </div>
         </div>
       </div>
       <footer class="py-1 text-center text-xs opacity-60">
