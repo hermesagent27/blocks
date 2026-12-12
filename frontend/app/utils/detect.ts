@@ -137,3 +137,19 @@ export function maskToShape(mask: Uint8Array, width: number, box: Box, cell: num
   }
   return cells;
 }
+
+/**
+ * Largest cell size for which every box side is a whole number (1-5) of
+ * cells. Tray cells are all one size, so this recovers it even when no piece
+ * is a single cell thick.
+ */
+export function estimateCell(boxes: Box[], tolerance = 0.12, maxCells = 5): number {
+  const dims = boxes.flatMap(b => [b.w, b.h]);
+  const candidates = dims.flatMap(d => Array.from({ length: maxCells }, (_, i) => d / (i + 1)));
+  const fits = (c: number) => dims.every((d) => {
+    const n = Math.round(d / c);
+    return n >= 1 && n <= maxCells && Math.abs(d - n * c) <= tolerance * c;
+  });
+  const ok = candidates.filter(fits);
+  return ok.length ? Math.max(...ok) : Math.min(...dims);
+}

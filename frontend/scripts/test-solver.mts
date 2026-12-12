@@ -76,3 +76,9 @@ test("maskToShape snaps a blob to its cell grid", async () => {
   const cells = maskToShape(mask, w, { x: 5, y: 5, w: 20, h: 20 }, 10);
   assert.equal(shapeKey(cells), shapeKey(L3));
 });
+
+test("estimateCell finds the cell size when no piece is one cell thick", async () => {
+  const { estimateCell } = await import("../app/utils/detect.ts");
+  const boxes = [{ x: 0, y: 0, w: 80, h: 80 }, { x: 0, y: 0, w: 52, h: 53 }, { x: 0, y: 0, w: 80, h: 80 }];
+  assert.ok(Math.abs(estimateCell(boxes) - 26.5) < 1);
+});

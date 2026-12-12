@@ -48,10 +48,6 @@ async function refresh() {
   statusLine.value = "Scanning…";
   try {
     const result = await scan(frame);
-    if (!result) {
-      statusLine.value = "Board not visible";
-      return;
-    }
     const shapes = result.pieceShapes;
     if (!shapes.length) {
       statusLine.value = "No shapes found";

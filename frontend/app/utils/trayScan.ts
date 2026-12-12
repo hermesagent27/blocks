@@ -1,0 +1,99 @@
+// app/utils/trayScan.ts
+// Reads the tray pieces from a frame without needing to find the board first.
+import type { Shape } from "./shapes";
+
+import { estimateCell, maskToShape } from "./detect";
+import { normalize } from "./shapes";
+
+type Box = { x: number; y: number; w: number; h: number };
+
+/**
+ * `cv` is an OpenCV.js instance and `src` an RGBA Mat. Pieces are glowing
+ * saturated blobs; they are told apart from the board by sitting in the
+ * lowest band of blobs (above the footer logo), which holds for any theme.
+ */
+export function detectTrayShapes(cv: any, src: any): Shape[] {
+  const W = src.cols;
+  const H = src.rows;
+  const rgb = new cv.Mat();
+  const hsv = new cv.Mat();
+  const mask = new cv.Mat();
+  const merged = new cv.Mat();
+  const lo = new cv.Mat(H, W, cv.CV_8UC3, [0, 60, 90, 0]);
+  const hi = new cv.Mat(H, W, cv.CV_8UC3, [179, 255, 255, 0]);
+  const contours = new cv.MatVector();
+  const hier = new cv.Mat();
+  const k = Math.max(3, Math.round(W * 0.008) | 1);
+  const kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(k, k));
+  const filled = cv.Mat.zeros(H, W, cv.CV_8UC1);
+  try {
+    cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
+    cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV);
+    cv.inRange(hsv, lo, hi, mask);
+    // Merge a piece's cells and its glow into one blob.
+    cv.dilate(mask, merged, kernel);
+    cv.findContours(merged, contours, hier, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+    const blobs: { box: Box; idx: number }[] = [];
+    const minArea = W * H * 0.0002;
+    for (let i = 0; i < contours.size(); i++) {
+      const c = contours.get(i);
+      const area = cv.contourArea(c);
+      const r = cv.boundingRect(c);
+      c.delete();
+      if (area < minArea) {
+        continue;
+      }
+      // Thin neon frame lines and rings have little area for their box.
+      if (area / (r.width * r.height) < 0.4) {
+        continue;
+      }
+      const cy = r.y + r.height / 2;
+      if (cy > H * 0.92) {
+        continue; // footer logo
+      }
+      blobs.push({ box: { x: r.x, y: r.y, w: r.width, h: r.height }, idx: i });
+    }
+    if (!blobs.length) {
+      return [];
+    }
+
+    // The tray is the lowest band of blobs; board tiles sit well above it.
+    const lowest = Math.max(...blobs.map(b => b.box.y + b.box.h / 2));
+    const tray = blobs.filter(b => lowest - (b.box.y + b.box.h / 2) < H * 0.06);
+
+    const draw = new cv.MatVector();
+    for (const b of tray) {
+      draw.push_back(contours.get(b.idx));
+    }
+    cv.drawContours(filled, draw, -1, new cv.Scalar(255), cv.FILLED);
+    draw.delete();
+
+    // Undo the dilation so boxes hug the real cells.
+    const pad = Math.floor(k / 2);
+    const boxes = tray
+      .map(b => ({ x: b.box.x + pad, y: b.box.y + pad, w: b.box.w - 2 * pad, h: b.box.h - 2 * pad }))
+      .filter(b => b.w > 2 && b.h > 2)
+      .sort((p, q) => p.x - q.x);
+    if (!boxes.length) {
+      return [];
+    }
+    const cell = estimateCell(boxes);
+    const data = filled.data as Uint8Array;
+    return boxes
+      .map(b => normalize(maskToShape(data, W, b, cell)))
+      .filter(s => s.length > 0);
+  }
+  finally {
+    rgb.delete();
+    hsv.delete();
+    mask.delete();
+    merged.delete();
+    lo.delete();
+    hi.delete();
+    contours.delete();
+    hier.delete();
+    kernel.delete();
+    filled.delete();
+  }
+}
